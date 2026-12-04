@@ -9,11 +9,14 @@ cargo run --release
 ## Use
 
 - At boot: title and credits on the LCD, then the main screen.
-- BUT0: frequency sweep, 128 points 10 Hz .. 2 MHz, logged over defmt.
+- BUT0: frequency sweep, 128 points 10 Hz .. 2 MHz.
 - BUT1 / BUT2: cursor right / left over the curve, hold for fast. Values at the cursor on the right.
 - BUT1 + BUT2 held 2 s: calibration. Open (right away), then 10 kΩ, 100 Ω (0.1 %) and a short
   as short as possible. Stored in the last 4 KB of flash, used for every sweep after.
 - After each sweep: resistor / capacitor / inductor, its value and parasitics (unresolved ones as bounds), the fit dashed over the curve.
+- USB: shows up as a small read-only drive with the last sweep: `INFO.TXT`, `DUOMENYS.CSV` and
+  `PERZIURA.HTM` (open it in any browser: plots, fitted model, hover cursor). Copy the files off to
+  keep them; the drive refreshes by itself after each sweep.
 - Yellow LED blinks at 2 Hz.
 
 ## Code
@@ -29,4 +32,5 @@ cargo run --release
 | `ui.rs` | main screen |
 | `intro.rs` | boot title and credits |
 | `buttons.rs`, `leds.rs` | button events, LEDs |
-| `usb.rs` | USB CDC device |
+| `usb.rs`, `drive.rs` | USB mass storage, and the FAT12 disk made up on the fly from the last sweep |
+| `state.rs` | the last sweep and fit, shared by the screen and the drive |

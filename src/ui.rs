@@ -20,6 +20,7 @@ use crate::{
     gfx::{Display, H, Strip, W, put, rgb},
     fit::{Fit, Value},
     measure::{Complex, DECADES, F_MIN, POINTS, Point as MPoint},
+    state,
 };
 
 const CURVE: Rgb565 = rgb(255, 95, 185); // |Z|: hot pink
@@ -66,31 +67,35 @@ pub enum Status {
     Calibrating,
 }
 
-/// The whole screen, with the curve through `points` (the ones measured so far), the cursor
-/// on point `cursor` and the fitted circuit, if any.
-pub async fn draw_main(
-    display: &mut Display,
-    status: Status,
-    points: &[MPoint],
-    cursor: Option<usize>,
-    fit: Option<&Fit>,
-) {
-    display.frame(|s| main_screen(s, status, points, cursor, fit)).await;
+/// The whole screen: the last sweep's curve, the cursor on point `cursor`, the fitted circuit.
+pub async fn draw_main(display: &mut Display, status: Status, cursor: Option<usize>) {
+    display.frame(|s| with_sweep(s, |s, points, fit| main_screen(s, status, points, cursor, fit))).await;
 }
 
-/// After a new point was added to `points`: redraws only the rows its line segment crosses.
-pub async fn draw_new_point(display: &mut Display, status: Status, points: &[MPoint]) {
-    let Some(last) = points.last() else { return };
-    if points.len() == 1 {
-        // first point: the "no data" text has to go
-        return draw_main(display, status, points, None, None).await;
+/// During a sweep, after a point was added: redraws only the rows its line segment crosses.
+pub async fn draw_new_point(display: &mut Display, status: Status) {
+    let rows = state::with(|sw| {
+        let points = &sw.points[..sw.measured];
+        let [.., prev, last] = points else { return None };
+        let scale = Scale::SWEEP;
+        let ys = [scale.y(prev.z.abs()), scale.y(last.z.abs()), Some(phase_y(prev.z)), Some(phase_y(last.z))];
+        let ys = ys.iter().flatten();
+        Some((*ys.clone().min().unwrap_or(&PY), *ys.max().unwrap_or(&PY)))
+    });
+    match rows {
+        // the first point: the "no data" text has to go
+        None => draw_main(display, status, None).await,
+        Some((lo, hi)) => {
+            display
+                .frame_rows(lo - 2, hi + 3, |s| with_sweep(s, |s, points, _| main_screen(s, status, points, None, None)))
+                .await
+        }
     }
-    let prev = &points[points.len() - 2];
-    let scale = Scale::SWEEP;
-    let ys = [scale.y(prev.z.abs()), scale.y(last.z.abs()), Some(phase_y(prev.z)), Some(phase_y(last.z))];
-    let ys = ys.iter().flatten();
-    let (lo, hi) = (ys.clone().min().unwrap_or(&PY), ys.max().unwrap_or(&PY));
-    display.frame_rows(lo - 2, hi + 3, |s| main_screen(s, status, points, None, None)).await;
+}
+
+/// Runs `draw` with the shared sweep: the points measured so far and the fit.
+fn with_sweep(s: &mut Strip, draw: impl FnOnce(&mut Strip, &[MPoint], Option<&Fit>)) {
+    state::with(|sw| draw(s, &sw.points[..sw.measured], sw.fit.as_ref()));
 }
 
 fn main_screen(s: &mut Strip, status: Status, points: &[MPoint], cursor: Option<usize>, fit: Option<&Fit>) {

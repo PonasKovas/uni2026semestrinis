@@ -201,13 +201,23 @@ impl Div for Complex {
 pub struct Point {
     /// Hz
     pub f: f32,
-    /// ohms, uncalibrated
+    /// ohms, corrected if there's a calibration
     pub z: Complex,
     pub shunt: usize,
     /// amplitude at A in ADC codes, to spot a dead generator
     pub a: f32,
     /// |B| / |A|
     pub ratio: f32,
+}
+
+impl Point {
+    pub const ZERO: Point = Point {
+        f: 0.0,
+        z: Complex::new(0.0, 0.0),
+        shunt: 0,
+        a: 0.0,
+        ratio: 0.0,
+    };
 }
 
 pub struct Analyzer {

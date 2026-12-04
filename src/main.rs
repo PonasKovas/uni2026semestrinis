@@ -31,6 +31,7 @@ use embassy_time::{Duration, Instant};
 use {defmt_rtt as _, panic_probe as _};
 
 mod buttons;
+mod drive;
 mod cal;
 mod fit;
 mod game;
@@ -40,13 +41,14 @@ mod intro;
 mod leds;
 mod measure;
 mod st7789;
+mod state;
 mod ui;
 mod usb;
 
 use buttons::{EVENTS, Event};
 use generator::Generator;
 use gfx::Display;
-use measure::{Analyzer, F_MAX, F_MIN, Fx, POINTS, Point, SHUNTS, Sampler};
+use measure::{Analyzer, F_MAX, F_MIN, Fx, POINTS, Sampler};
 use ui::Status;
 use st7789::St7789;
 
@@ -76,6 +78,7 @@ async fn main(spawner: Spawner) {
     config.rcc.mux.clk48sel = mux::Clk48sel::HSI48;
     config.rcc.mux.adc12sel = mux::Adcsel::SYS;
     let p = embassy_stm32::init(config);
+    state::init();
 
     // VREF+ = 2.5 V feeds the ADC, the DAC and the analog mid-point, so it comes first
     let _vrefbuf = VoltageReferenceBuffer::new(p.VREFBUF, Vrs::VREF1, Hiz::CONNECTED);
@@ -140,51 +143,52 @@ async fn main(spawner: Spawner) {
     backlight.set_low();
 
     intro::play(&mut display).await;
-    ui::draw_main(&mut display, Status::Ready, &[], None, None).await;
+    ui::draw_main(&mut display, Status::Ready, None).await;
 
-    // the last sweep, `measured` points of it, and the cursor on it
-    let mut points = [Point::default(); POINTS];
-    let mut measured = 0;
+    // the cursor on the last sweep (which lives in `state`)
     let mut cursor = POINTS / 2;
-    let mut fitted: Option<fit::Fit> = None;
+    let shown = |cursor| state::with(|s| s.measured > 0).then_some(cursor);
     loop {
         match EVENTS.receive().await {
             Event::Toggle => {
-                info!("[game] hello");
                 game::run(&mut display, &mut analyzer.relays).await;
                 analyzer.idle().await;
-                info!("[game] bye");
                 buttons::CURSOR.store(0, Ordering::Relaxed);
-                let shown = (measured > 0).then_some(cursor);
-                ui::draw_main(&mut display, Status::Ready, &points[..measured], shown, fitted.as_ref()).await;
+                ui::draw_main(&mut display, Status::Ready, shown(cursor)).await;
             }
             Event::B0Click => {
-                measured = sweep(&mut analyzer, &mut display, &mut points).await;
+                sweep(&mut analyzer, &mut display).await;
                 ui::draw_status(&mut display, Status::Computing).await;
-                let t0 = Instant::now();
-                fitted = fit::fit(&points[..measured]);
-                info!("[fit] took {} ms", t0.elapsed().as_millis());
+                let fitted = state::with(|s| {
+                    s.fit = fit::fit(&s.points[..s.measured]);
+                    // done: the USB drive shows the new files from here on
+                    s.busy = false;
+                    s.version += 1;
+                    s.fit
+                });
                 log_fit(fitted.as_ref());
-                ui::draw_main(&mut display, Status::Ready, &points[..measured], Some(cursor), fitted.as_ref()).await;
+                ui::draw_main(&mut display, Status::Ready, Some(cursor)).await;
             }
             Event::Cursor => {
                 // all the steps since the last redraw at once, wrapping around the ends
                 let steps = buttons::CURSOR.swap(0, Ordering::Relaxed);
-                if measured == POINTS && steps != 0 {
+                if state::with(|s| s.measured == POINTS) && steps != 0 {
                     cursor = (cursor as i32 + steps).rem_euclid(POINTS as i32) as usize;
-                    ui::draw_main(&mut display, Status::Ready, &points[..measured], Some(cursor), fitted.as_ref()).await;
+                    ui::draw_main(&mut display, Status::Ready, Some(cursor)).await;
                 }
             }
             Event::Calibrate => {
                 if let Some(new) = cal::run(&mut analyzer, &mut display, &mut flash, cal_scratch).await {
                     set_calibration(&mut analyzer, Some(new));
                     // the last sweep was corrected with the old calibration (or none)
-                    measured = 0;
-                    fitted = None;
+                    state::with(|s| {
+                        s.measured = 0;
+                        s.fit = None;
+                        s.version += 1;
+                    });
                 }
                 analyzer.idle().await;
-                let shown = (measured > 0).then_some(cursor);
-                ui::draw_main(&mut display, Status::Ready, &points[..measured], shown, fitted.as_ref()).await;
+                ui::draw_main(&mut display, Status::Ready, shown(cursor)).await;
             }
             Event::B0Down | Event::B2Down => {}
         }
@@ -201,26 +205,26 @@ fn set_calibration(analyzer: &mut Analyzer, cal: Option<&'static cal::Calibratio
     }
 }
 
-/// One sweep (corrected if calibrated), drawn and logged point by point, red LED on meanwhile.
-/// Returns how many points it got.
-async fn sweep(analyzer: &mut Analyzer, display: &mut Display, points: &mut [Point; POINTS]) -> usize {
+/// One sweep (corrected if calibrated) into `state`, drawn and logged point by point, red LED
+/// on meanwhile. Leaves `state` busy: the caller fits and releases it.
+async fn sweep(analyzer: &mut Analyzer, display: &mut Display) {
     info!("[sweep] start, {} points {} Hz .. {} Hz", POINTS, Fx(F_MIN, 0), Fx(F_MAX, 0));
     let start = Instant::now();
     leds::red(true);
-    ui::draw_main(display, Status::Measuring(0), &[], None, None).await;
+    state::with(|s| {
+        s.busy = true;
+        s.measured = 0;
+        s.fit = None;
+    });
+    ui::draw_main(display, Status::Measuring(0), None).await;
     for i in 0..POINTS {
         let p = analyzer.sweep_point(i).await;
-        info!(
-            "[sweep] {} Hz  |Z| {} ohm  phase {} deg  shunt {} ohm  B/A {}",
-            Fx(p.f, 1),
-            Fx(p.z.abs(), 2),
-            Fx(p.z.arg().to_degrees(), 2),
-            Fx(SHUNTS[p.shunt], 0),
-            Fx(p.ratio, 3)
-        );
-        points[i] = p;
+        state::with(|s| {
+            s.points[i] = p;
+            s.measured = i + 1;
+        });
         let status = Status::Measuring(((i + 1) * 100 / POINTS) as u32);
-        ui::draw_new_point(display, status, &points[..=i]).await;
+        ui::draw_new_point(display, status).await;
         ui::draw_status(display, status).await;
     }
     analyzer.idle().await;
@@ -229,7 +233,6 @@ async fn sweep(analyzer: &mut Analyzer, display: &mut Display, points: &mut [Poi
     // presses during the sweep don't count
     while EVENTS.try_receive().is_ok() {}
     buttons::CURSOR.store(0, Ordering::Relaxed);
-    POINTS
 }
 
 fn log_fit(fit: Option<&fit::Fit>) {
