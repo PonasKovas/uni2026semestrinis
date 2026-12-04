@@ -181,7 +181,7 @@ pub async fn run(display: &mut Display, relays: &mut [Output<'static>; 4]) {
                     return;
                 }
                 Event::B0Down => game.flap(),
-                Event::B0Click | Event::Cursor => {}
+                Event::B0Click | Event::Cursor | Event::B2Down | Event::Calibrate => {}
             }
         }
 

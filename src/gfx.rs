@@ -104,33 +104,6 @@ impl DrawTarget for Strip<'_> {
     }
 }
 
-/// Draws everything `scale` times bigger, with (0, 0) at `origin`. For big chunky text.
-pub struct Scaled<'a, T> {
-    pub target: &'a mut T,
-    pub origin: Point,
-    pub scale: i32,
-}
-
-impl<T: DrawTarget<Color = Rgb565>> OriginDimensions for Scaled<'_, T> {
-    fn size(&self) -> Size {
-        Size::new(W as u32, H as u32)
-    }
-}
-
-impl<T: DrawTarget<Color = Rgb565>> DrawTarget for Scaled<'_, T> {
-    type Color = Rgb565;
-    type Error = T::Error;
-
-    fn draw_iter<I: IntoIterator<Item = Pixel<Rgb565>>>(&mut self, pixels: I) -> Result<(), T::Error> {
-        let s = self.scale;
-        for Pixel(p, c) in pixels {
-            let at = self.origin + p * s;
-            self.target.fill_solid(&Rectangle::new(at, Size::new(s as u32, s as u32)), c)?;
-        }
-        Ok(())
-    }
-}
-
 pub const fn rgb(r: u8, g: u8, b: u8) -> Rgb565 {
     Rgb565::new(r >> 3, g >> 2, b >> 3)
 }

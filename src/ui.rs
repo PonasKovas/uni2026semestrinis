@@ -3,6 +3,8 @@
 //!
 //! Two font sets: ISO-8859-13 (Baltic) has the Lithuanian letters, ISO-8859-7 (Greek) has Ω and θ.
 
+use core::sync::atomic::{AtomicBool, Ordering};
+
 use embedded_graphics::{
     mono_font::{
         MonoTextStyle, iso_8859_13 as lt,
@@ -20,22 +22,29 @@ use crate::{
     measure::{Complex, DECADES, F_MIN, POINTS, Point as MPoint},
 };
 
-const CURVE: Rgb565 = rgb(90, 220, 255);
-const PHASE: Rgb565 = rgb(255, 170, 60);
-const PHASE_DIM: Rgb565 = rgb(150, 100, 40);
+const CURVE: Rgb565 = rgb(255, 95, 185); // |Z|: hot pink
+const PHASE: Rgb565 = rgb(190, 150, 255); // phase: lilac, so the two curves stay apart
+const PHASE_DIM: Rgb565 = rgb(125, 100, 175);
 // the fitted model, dashed over the measured curves
-const FIT: Rgb565 = rgb(235, 245, 255);
-const FIT_PHASE: Rgb565 = rgb(255, 225, 170);
+const FIT: Rgb565 = rgb(255, 230, 245);
+const FIT_PHASE: Rgb565 = rgb(230, 215, 255);
 // the fitted main value's label
-const MAIN: Rgb565 = rgb(255, 210, 90);
+const MAIN: Rgb565 = rgb(255, 170, 215);
 
-const BG: Rgb565 = rgb(8, 12, 26);
-const CARD: Rgb565 = rgb(16, 24, 44);
-const BORDER: Rgb565 = rgb(50, 70, 110);
-const TEXT: Rgb565 = rgb(210, 220, 235);
-const DIM: Rgb565 = rgb(90, 105, 135);
-const GRID: Rgb565 = rgb(40, 55, 85);
-const GRID_MINOR: Rgb565 = rgb(24, 34, 58);
+const WARN: Rgb565 = rgb(255, 170, 90);
+const GOOD: Rgb565 = rgb(140, 240, 190);
+const BAD: Rgb565 = rgb(255, 90, 115);
+
+/// Whether the measurements are calibrated: the plot says so when they aren't.
+pub static CALIBRATED: AtomicBool = AtomicBool::new(false);
+
+const BG: Rgb565 = rgb(24, 8, 20); // deep plum
+const CARD: Rgb565 = rgb(42, 14, 36);
+const BORDER: Rgb565 = rgb(125, 50, 105);
+const TEXT: Rgb565 = rgb(255, 228, 242);
+const DIM: Rgb565 = rgb(170, 110, 150);
+const GRID: Rgb565 = rgb(88, 36, 72);
+const GRID_MINOR: Rgb565 = rgb(54, 20, 44);
 
 // plot area: 10 Hz .. 2 MHz (24 px a decade) by 6 decades of |Z| (1 ohm .. 1 Mohm)
 const PX: i32 = 28;
@@ -54,6 +63,7 @@ pub enum Status {
     Measuring(u32),
     /// fitting the circuit after a sweep
     Computing,
+    Calibrating,
 }
 
 /// The whole screen, with the curve through `points` (the ones measured so far), the cursor
@@ -120,7 +130,7 @@ fn fit_curves(s: &mut Strip, points: &[MPoint], fit: &Fit, scale: Scale) {
 /// Vertical line through the plot and a dot on each curve.
 fn cursor_marks(s: &mut Strip, p: &MPoint, scale: Scale) {
     let x = plot_x(p.f);
-    dotted_v(s, x, PY, PH, 2, rgb(230, 230, 240));
+    dotted_v(s, x, PY, PH, 2, rgb(255, 215, 238));
     let outline = |c| PrimitiveStyleBuilder::new().fill_color(c).stroke_color(Rgb565::WHITE).stroke_width(1).build();
     // above the chart: just the line (the values are still on the right)
     if let Some(y) = scale.y(p.z.abs()) {
@@ -207,7 +217,7 @@ pub async fn draw_status(display: &mut Display, status: Status) {
 fn top_bar(s: &mut Strip, status: Status) {
     for y in 0..13 {
         let k = y as f32 / 13.0;
-        let c = rgb((20.0 + 20.0 * k) as u8, (40.0 + 30.0 * k) as u8, (80.0 + 40.0 * k) as u8);
+        let c = rgb((95.0 + 70.0 * k) as u8, (20.0 + 20.0 * k) as u8, (70.0 + 45.0 * k) as u8);
         let _ = s.fill_solid(&Rectangle::new(Point::new(0, y), Size::new(W as u32, 1)), c);
     }
     let top = TextStyleBuilder::new().baseline(Baseline::Top).build();
@@ -220,8 +230,9 @@ fn top_bar(s: &mut Strip, status: Status) {
     .draw(s);
     let mut buf = *b"MATUOJAMA 100%";
     let (text, dot, color) = match status {
-        Status::Ready => ("PARUOŠTA", rgb(60, 230, 120), rgb(160, 255, 190)),
-        Status::Computing => ("SKAIČIUOJAMA", rgb(255, 190, 60), rgb(255, 225, 150)),
+        Status::Ready => ("PARUOŠTA", rgb(255, 130, 205), rgb(255, 205, 232)),
+        Status::Computing => ("SKAIČIUOJAMA", rgb(200, 140, 255), rgb(230, 205, 255)),
+        Status::Calibrating => ("KALIBRAVIMAS", rgb(170, 160, 255), rgb(215, 210, 255)),
         Status::Measuring(pct) => {
             let pct = pct.min(100);
             let digits = [b' ', b'0' + (pct / 10 % 10) as u8, b'0' + (pct % 10) as u8];
@@ -261,6 +272,10 @@ fn plot(s: &mut Strip, points: &[MPoint], scale: Scale) {
         .draw(s);
     let _ = Text::with_text_style("f [Hz]", Point::new(PX + PW - 22, 18), MonoTextStyle::new(&FONT_4X6, TEXT), top_left)
         .draw(s);
+    if !CALIBRATED.load(Ordering::Relaxed) {
+        let _ = Text::with_text_style("NEKALIBRUOTA", Point::new(70, 18), MonoTextStyle::new(&lt::FONT_4X6, WARN), top_left)
+            .draw(s);
+    }
     // phase scale on the right edge, inside the plot
     let right_mid = TextStyleBuilder::new().alignment(Alignment::Right).baseline(Baseline::Middle).build();
     for (label, y) in [("90", PY + 3), ("0", PY + PH / 2 - 4), ("-90", PY + PH - 4)] {
@@ -376,7 +391,7 @@ fn readout(s: &mut Strip, at: Option<&MPoint>, fit: Option<&Fit>, swept: bool) {
                 let (y, label_font, value_font) = if i == 0 {
                     (31, &FONT_7X13_BOLD, &FONT_7X13)
                 } else {
-                    (35 + i as i32 * 11, &FONT_6X10, &FONT_6X10)
+                    (34 + i as i32 * 10, &FONT_6X10, &FONT_6X10)
                 };
                 let label_color = if i == 0 { MAIN } else { DIM };
                 let _ = Text::with_text_style(part.label, Point::new(x + 6, y), MonoTextStyle::new(label_font, label_color), top)
@@ -400,24 +415,31 @@ fn readout(s: &mut Strip, at: Option<&MPoint>, fit: Option<&Fit>, swept: bool) {
         }
     }
 
-    // how well the model matches the measurement
+    // how well the model matches the measurement, and the self-resonance if there's one
     if let Some(f) = fit {
         buf.push("PAKLAIDA ");
         buf.fixed(f.err * 100.0, 1);
         buf.push("%");
-        let _ = Text::with_text_style(buf.as_str(), Point::new(x + 37, 78), MonoTextStyle::new(&lt::FONT_4X6, DIM), center)
+        let _ = Text::with_text_style(buf.as_str(), Point::new(x + 37, 76), MonoTextStyle::new(&lt::FONT_4X6, DIM), center)
             .draw(s);
         buf.clear();
+        if let Some(srf) = f.srf() {
+            buf.push("SRF ");
+            let text = si(&mut buf, srf, "Hz");
+            let _ = Text::with_text_style(text, Point::new(x + 37, 82), MonoTextStyle::new(&FONT_4X6, MAIN), center)
+                .draw(s);
+            buf.clear();
+        }
     }
 
-    let _ = Rectangle::new(Point::new(x + 6, 86), Size::new(62, 1))
+    let _ = Rectangle::new(Point::new(x + 6, 89), Size::new(62, 1))
         .into_styled(PrimitiveStyle::with_fill(BORDER))
         .draw(s);
 
     // values at the cursor: label on the left, value right-aligned
     let rows: [(&str, Rgb565); 3] = [("|Z|", CURVE), ("θ", PHASE), ("f", TEXT)];
     for (i, (label, color)) in rows.into_iter().enumerate() {
-        let y = 90 + i as i32 * 12;
+        let y = 92 + i as i32 * 11;
         let _ = Text::with_text_style(label, Point::new(x + 6, y), MonoTextStyle::new(&FONT_6X10, DIM), top).draw(s);
         let value = match (at, i) {
             (None, 0) => "... Ω",
@@ -541,4 +563,87 @@ fn dotted_h(s: &mut Strip, x: i32, y: i32, len: i32, every: i32, c: Rgb565) {
     for xx in (x..=x + len).step_by(every as usize) {
         let _ = Pixel(Point::new(xx, y), c).draw(s);
     }
+}
+
+/// One screen of the calibration.
+pub struct CalScreen<'a> {
+    /// step n of m
+    pub step: (u32, u32),
+    /// the instruction, big (Lithuanian font)
+    pub big: &'a str,
+    /// a value under it, e.g. "10 kΩ" (Greek font: it has Ω)
+    pub value: Option<&'a str>,
+    /// a small line under it (Lithuanian font)
+    pub sub: Option<&'a str>,
+    /// 0..1, or no bar
+    pub progress: Option<f32>,
+    /// (text, is it an error)
+    pub message: Option<(&'a str, bool)>,
+    /// a measured value to show with an error: (value, unit)
+    pub found: Option<(f32, &'a str)>,
+    /// which button does what
+    pub hint: &'a str,
+}
+
+const BAR: Rectangle = Rectangle::new(Point::new(30, 84), Size::new(180, 8));
+
+pub async fn draw_cal(display: &mut Display, screen: &CalScreen<'_>) {
+    display.frame(|s| cal_screen(s, screen)).await;
+}
+
+/// Only the progress bar's rows.
+pub async fn draw_cal_progress(display: &mut Display, screen: &CalScreen<'_>) {
+    let y = BAR.top_left.y;
+    display.frame_rows(y, y + BAR.size.height as i32, |s| cal_screen(s, screen)).await;
+}
+
+fn cal_screen(s: &mut Strip, screen: &CalScreen<'_>) {
+    let _ = s.clear(BG);
+    top_bar(s, Status::Calibrating);
+    card(s, Rectangle::new(Point::new(2, 16), Size::new(W as u32 - 4, H as u32 - 18)));
+
+    let center = TextStyleBuilder::new().alignment(Alignment::Center).baseline(Baseline::Top).build();
+    let mid = W / 2;
+    let mut buf = Buf::new();
+    buf.push("ŽINGSNIS ");
+    buf.fixed(screen.step.0 as f32, 0);
+    buf.push("/");
+    buf.fixed(screen.step.1 as f32, 0);
+    let _ = Text::with_text_style(buf.as_str(), Point::new(mid, 20), MonoTextStyle::new(&lt::FONT_6X10, DIM), center)
+        .draw(s);
+    buf.clear();
+
+    let _ = Text::with_text_style(screen.big, Point::new(mid, 36), MonoTextStyle::new(&lt::FONT_10X20, Rgb565::WHITE), center)
+        .draw(s);
+    if let Some(value) = screen.value {
+        let _ = Text::with_text_style(value, Point::new(mid, 60), MonoTextStyle::new(&FONT_7X13_BOLD, MAIN), center)
+            .draw(s);
+    }
+    if let Some(sub) = screen.sub {
+        let _ = Text::with_text_style(sub, Point::new(mid, 62), MonoTextStyle::new(&lt::FONT_6X10, DIM), center)
+            .draw(s);
+    }
+
+    if let Some(p) = screen.progress {
+        let _ = BAR.into_styled(PrimitiveStyle::with_stroke(BORDER, 1)).draw(s);
+        let w = ((BAR.size.width - 2) as f32 * p.clamp(0.0, 1.0)) as u32;
+        let _ = Rectangle::new(BAR.top_left + Point::new(1, 1), Size::new(w, BAR.size.height - 2))
+            .into_styled(PrimitiveStyle::with_fill(CURVE))
+            .draw(s);
+    }
+
+    if let Some((text, error)) = screen.message {
+        let color = if error { BAD } else { GOOD };
+        let _ = Text::with_text_style(text, Point::new(mid, 96), MonoTextStyle::new(&lt::FONT_6X10, color), center)
+            .draw(s);
+    }
+    if let Some((v, unit)) = screen.found {
+        buf.push("rasta ");
+        let text = si(&mut buf, v, unit);
+        let _ = Text::with_text_style(text, Point::new(mid, 107), MonoTextStyle::new(&FONT_6X10, BAD), center).draw(s);
+        buf.clear();
+    }
+
+    let _ = Text::with_text_style(screen.hint, Point::new(mid, 120), MonoTextStyle::new(&lt::FONT_6X10, TEXT), center)
+        .draw(s);
 }

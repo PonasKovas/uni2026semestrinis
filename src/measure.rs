@@ -38,7 +38,10 @@ use embassy_time::{Duration, Instant, Timer};
 use libm::{atan2f, cosf, log10f, powf, sinf, sqrtf};
 use static_cell::ConstStaticCell;
 
-use crate::generator::{Generator, TABLE_MAX};
+use crate::{
+    cal::Calibration,
+    generator::{Generator, TABLE_MAX},
+};
 
 /// one per pixel column of the plot (`ui::PW` + 1)
 pub const POINTS: usize = 128;
@@ -137,7 +140,9 @@ impl Plan {
     }
 }
 
+/// repr(C): calibration stores these in flash as raw bytes.
 #[derive(Clone, Copy, Default, PartialEq)]
+#[repr(C)]
 pub struct Complex {
     pub re: f32,
     pub im: f32,
@@ -212,6 +217,8 @@ pub struct Analyzer {
     shunt: Option<usize>,
     /// (table length, divider) the generator plays now
     playing: Option<(u32, u32)>,
+    /// corrects every swept point; lives in flash
+    cal: Option<&'static Calibration>,
 }
 
 impl Analyzer {
@@ -222,6 +229,7 @@ impl Analyzer {
             relays,
             shunt: None,
             playing: None,
+            cal: None,
         };
         a.set_freq(&Plan::new(sweep_freq(0)));
         a
@@ -252,8 +260,17 @@ impl Analyzer {
         self.shunt = shunt;
     }
 
-    /// Measures at the frequency already set, on the shunt already selected.
+    pub fn set_calibration(&mut self, cal: Option<&'static Calibration>) {
+        self.cal = cal;
+    }
+
+    /// Measures at the frequency already set, on the shunt already selected (uncorrected).
     pub async fn measure(&mut self, plan: &Plan) -> Point {
+        self.measure_for(plan, MIN_TIME).await
+    }
+
+    /// Like [`measure`](Self::measure), averaging for at least `min_time` seconds.
+    async fn measure_for(&mut self, plan: &Plan, min_time: f32) -> Point {
         let shunt = self.shunt.unwrap_or(3);
         let rs = SHUNTS[shunt];
         let k = plan.c * plan.reps;
@@ -261,7 +278,7 @@ impl Analyzer {
         let (mut a_sum, mut ratio_sum) = (0.0, 0.0);
         let mut count = 0;
         let start = Instant::now();
-        while count < MAX_CAPTURES && (count == 0 || secs(start.elapsed()) < MIN_TIME) {
+        while count < MAX_CAPTURES * 4 && (count == 0 || secs(start.elapsed()) < min_time) {
             let samples = self.sampler.capture(plan).await;
             let (a, b) = dft(samples, k);
             // each capture starts at a different phase, so average Z, not A and B
@@ -318,11 +335,25 @@ impl Analyzer {
             // already there (parked for the next sweep): just in case the part was swapped
             (1.0 / plan.f).min(0.4)
         };
-        let point = self.measure_auto(&plan, settle).await;
+        let mut point = self.measure_auto(&plan, settle).await;
         if point.a < 200.0 {
             warn!("[sweep] weak signal on channel A at {} Hz", Fx(plan.f, 1));
         }
+        if let Some(cal) = self.cal {
+            point.z = cal.correct(point.shunt, i, point.z);
+        }
         point
+    }
+
+    /// For calibration: sweep point `i` on a fixed `shunt`, uncorrected, averaged for at least
+    /// `min_time` seconds.
+    pub async fn measure_fixed(&mut self, i: usize, shunt: usize, min_time: f32) -> Point {
+        let plan = Plan::new(sweep_freq(i));
+        let settle = if self.set_freq(&plan) { (1.0 / plan.f).min(0.4) } else { 0.0 };
+        let relay = if self.shunt == Some(shunt) { 0.0 } else { RELAY_SETTLE };
+        self.select_shunt(Some(shunt)).await;
+        Timer::after(dur(settle.max(relay))).await;
+        self.measure_for(&plan, min_time).await
     }
 
     /// Parks in the state the next sweep starts in: generator on the first frequency, relay

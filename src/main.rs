@@ -2,6 +2,7 @@
 //!
 //! Boot: title and credits on the LCD, then the main screen.
 //! BUT0: frequency sweep. BUT1 / BUT2: cursor right / left (hold for fast).
+//! BUT1 + BUT2 held for 2 s: calibration (open, 10 kohm, 100 ohm, short), saved in flash.
 //! BUT0 + BUT1 held for 2 s: switch to the secret game and back.
 
 #![no_std]
@@ -11,6 +12,7 @@ use defmt::{info, unwrap, warn};
 use embassy_executor::Spawner;
 use embassy_stm32::{
     Config, bind_interrupts,
+    flash::Flash,
     gpio::{Input, Level, Output, Pull, Speed},
     pac::{
         self,
@@ -29,6 +31,7 @@ use embassy_time::{Duration, Instant};
 use {defmt_rtt as _, panic_probe as _};
 
 mod buttons;
+mod cal;
 mod fit;
 mod game;
 mod generator;
@@ -109,6 +112,11 @@ async fn main(spawner: Spawner) {
         ],
     );
 
+    // calibration: the stored one, and the flash and RAM to make a new one
+    let mut flash = Flash::new_blocking(p.FLASH);
+    let cal_scratch = cal::SCRATCH.take();
+    set_calibration(&mut analyzer, cal::load());
+
     let mut spi_config = spi::Config::default();
     // 170 MHz / 4 = 42.5 MHz. If the picture ever shows junk, try 21 MHz (mhz(22)).
     spi_config.frequency = mhz(43);
@@ -167,12 +175,33 @@ async fn main(spawner: Spawner) {
                     ui::draw_main(&mut display, Status::Ready, &points[..measured], Some(cursor), fitted.as_ref()).await;
                 }
             }
-            Event::B0Down => {}
+            Event::Calibrate => {
+                if let Some(new) = cal::run(&mut analyzer, &mut display, &mut flash, cal_scratch).await {
+                    set_calibration(&mut analyzer, Some(new));
+                    // the last sweep was corrected with the old calibration (or none)
+                    measured = 0;
+                    fitted = None;
+                }
+                analyzer.idle().await;
+                let shown = (measured > 0).then_some(cursor);
+                ui::draw_main(&mut display, Status::Ready, &points[..measured], shown, fitted.as_ref()).await;
+            }
+            Event::B0Down | Event::B2Down => {}
         }
     }
 }
 
-/// One sweep (uncalibrated for now), drawn and logged point by point, red LED on meanwhile.
+fn set_calibration(analyzer: &mut Analyzer, cal: Option<&'static cal::Calibration>) {
+    analyzer.set_calibration(cal);
+    ui::CALIBRATED.store(cal.is_some(), Ordering::Relaxed);
+    if cal.is_some() {
+        info!("[cal] using the stored calibration");
+    } else {
+        info!("[cal] no calibration stored (hold BUT1 + BUT2 for 2 s)");
+    }
+}
+
+/// One sweep (corrected if calibrated), drawn and logged point by point, red LED on meanwhile.
 /// Returns how many points it got.
 async fn sweep(analyzer: &mut Analyzer, display: &mut Display, points: &mut [Point; POINTS]) -> usize {
     info!("[sweep] start, {} points {} Hz .. {} Hz", POINTS, Fx(F_MIN, 0), Fx(F_MAX, 0));

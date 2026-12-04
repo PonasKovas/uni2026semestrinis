@@ -6,6 +6,8 @@
 //! - BUT1 / BUT2: cursor right / left, once on press, repeating while held (faster after a
 //!   while). Steps add up in [`CURSOR`]; [`Event::Cursor`] says there are some.
 //! - BUT0 + BUT1 held for 2 s: [`Event::Toggle`] (analyzer <-> game).
+//! - BUT1 + BUT2 held for 2 s: [`Event::Calibrate`].
+//! - BUT2 down: [`Event::B2Down`] right away (cancels a calibration).
 
 use core::sync::atomic::{AtomicI32, Ordering};
 
@@ -20,6 +22,8 @@ pub enum Event {
     /// [`CURSOR`] has steps waiting
     Cursor,
     Toggle,
+    B2Down,
+    Calibrate,
 }
 
 /// Events nobody reads get dropped when this is full, so the buttons never block.
@@ -30,7 +34,7 @@ pub static EVENTS: Channel<CriticalSectionRawMutex, Event, 4> = Channel::new();
 pub static CURSOR: AtomicI32 = AtomicI32::new(0);
 
 const POLL_MS: u32 = 20; // also the debounce
-const TOGGLE_HOLD_MS: u32 = 2000;
+const HOLD_MS: u32 = 2000;
 const REPEAT_AFTER_MS: u32 = 400;
 const FAST_AFTER_MS: u32 = 1400;
 const REPEAT_MS: u32 = 60;
@@ -41,6 +45,7 @@ pub async fn buttons_task(buttons: [Input<'static>; 3]) -> ! {
     let mut prev = [false; 3];
     let mut b0_alone = false;
     let mut toggle_ms = 0;
+    let mut cal_ms = 0;
     // per cursor button (BUT1, BUT2): how long held alone, time since the last repeat
     let mut held = [(0u32, 0u32); 2];
     loop {
@@ -80,15 +85,24 @@ pub async fn buttons_task(buttons: [Input<'static>; 3]) -> ! {
             }
         }
 
-        if now[0] && now[1] {
-            toggle_ms += POLL_MS;
-            if toggle_ms == TOGGLE_HOLD_MS {
-                let _ = EVENTS.try_send(Event::Toggle);
-            }
-        } else {
-            toggle_ms = 0;
+        if now[2] && !prev[2] {
+            let _ = EVENTS.try_send(Event::B2Down);
         }
+        hold(now[0] && now[1], &mut toggle_ms, Event::Toggle);
+        hold(now[1] && now[2], &mut cal_ms, Event::Calibrate);
         prev = now;
+    }
+}
+
+/// Sends `event` once when `down` has lasted [`HOLD_MS`].
+fn hold(down: bool, ms: &mut u32, event: Event) {
+    if down {
+        *ms += POLL_MS;
+        if *ms == HOLD_MS {
+            let _ = EVENTS.try_send(event);
+        }
+    } else {
+        *ms = 0;
     }
 }
 

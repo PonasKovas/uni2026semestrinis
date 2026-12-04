@@ -64,6 +64,21 @@ pub struct Fit {
 }
 
 impl Fit {
+    /// Self-resonant frequency, Hz: where the part's main reactance and its parasitic one cancel.
+    /// Only when both were resolved (a capacitor's ESL, an inductor's C).
+    pub fn srf(&self) -> Option<f32> {
+        let measured = |k: usize| match self.parts[k]?.value {
+            Value::Measured(v) => Some(v),
+            _ => None,
+        };
+        let (l, c) = match self.kind {
+            Kind::Capacitor => (measured(2)?, measured(0)?), // ESL, C
+            Kind::Inductor => (measured(0)?, measured(2)?),  // L, C
+            Kind::Resistor => return None,
+        };
+        Some(1.0 / (2.0 * core::f32::consts::PI * libm::sqrtf(l * c)))
+    }
+
     /// The fitted circuit's impedance at `f` Hz (unresolved parasitics left out).
     pub fn z(&self, f: f32) -> Complex {
         let (re, im) = self.topology.z(&self.p, 2.0 * core::f64::consts::PI * f as f64);
@@ -117,6 +132,11 @@ impl Topology {
 
 /// B/A below this is an open: the point is noise, leave it out.
 const MIN_RATIO: f32 = 0.002;
+/// Above this |Z| a point is too close to an open to mean anything (after calibration the
+/// open's stray capacitance is gone, so an open reads as huge noise): left out too.
+const MAX_Z: f32 = 2e6;
+/// Fewer usable points than this share of the sweep: it's an open, nothing to fit.
+const MIN_SHARE: usize = 4;
 /// A reactive stretch has to be this many points in a row, and this much of the sweep in all,
 /// to make the part an inductor or a capacitor.
 const RUN: usize = 5;
@@ -131,7 +151,7 @@ const NOISE_FLOOR: f32 = 0.002;
 /// The part and its circuit, or `None` when there's nothing to fit (an open).
 pub fn fit(points: &[Point]) -> Option<Fit> {
     let data = Data::new(points);
-    if data.n < 5 {
+    if data.n < 5 || data.n < points.len() / MIN_SHARE {
         return None;
     }
     let kind = data.classify();
@@ -203,7 +223,7 @@ impl Data {
             z: [Complex::default(); POINTS],
             n: 0,
         };
-        for p in points.iter().filter(|p| p.ratio >= MIN_RATIO && p.z.abs() > 0.0) {
+        for p in points.iter().filter(|p| p.ratio >= MIN_RATIO && p.z.abs() > 0.0 && p.z.abs() <= MAX_Z) {
             d.w[d.n] = 2.0 * core::f32::consts::PI * p.f;
             d.z[d.n] = p.z;
             d.n += 1;

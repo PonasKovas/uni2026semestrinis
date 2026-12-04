@@ -5,7 +5,6 @@ use embassy_time::Instant;
 use embedded_graphics::{
     mono_font::{
         MonoTextStyle,
-        iso_8859_7::FONT_9X15_BOLD,
         iso_8859_13::FONT_10X20,
     },
     prelude::*,
@@ -14,7 +13,7 @@ use embedded_graphics::{
 };
 use libm::{expf, fabsf, sinf};
 
-use crate::gfx::{Display, H, Scaled, Strip, W, hash, hue, rgb};
+use crate::gfx::{Display, H, Strip, W, hash, hue, rgb};
 
 const TITLE_SECS: f32 = 3.0;
 const NAMES_SECS: f32 = 2.0;
@@ -54,11 +53,12 @@ fn title_scene(s: &mut Strip, t: f32) {
     }
 
     // letters drop in one by one, bounce, then keep dancing in a rainbow wave
-    let cw = 9 * 2;
+    let cw = 10;
+    let style = TextStyleBuilder::new().baseline(Baseline::Top).build();
     let mut k = 0;
     for (line, text) in TITLE.iter().enumerate() {
         let x0 = (W - text.len() as i32 * cw) / 2;
-        let y_rest = 22 + line as i32 * 48;
+        let y_rest = 38 + line as i32 * 30;
         for (i, c) in text.char_indices() {
             let local = t - k as f32 * 0.06;
             k += 1;
@@ -67,38 +67,26 @@ fn title_scene(s: &mut Strip, t: f32) {
             }
             let drop = if local < 0.35 {
                 let p = 1.0 - local / 0.35;
-                -(170.0 * p * p)
+                -(110.0 * p * p)
             } else {
-                -14.0 * expf(-6.0 * (local - 0.35)) * fabsf(sinf((local - 0.35) * 14.0))
+                -10.0 * expf(-6.0 * (local - 0.35)) * fabsf(sinf((local - 0.35) * 14.0))
             };
-            let wave = sinf(t * 7.0 - k as f32 * 0.55) * 3.0;
-            let y = y_rest + (drop + wave) as i32;
-            let x = x0 + i as i32 * cw;
-            let color = hue(k as f32 * 22.0 - t * 260.0);
-
+            let wave = sinf(t * 7.0 - k as f32 * 0.55) * 2.0;
+            let p = Point::new(x0 + i as i32 * cw, y_rest + (drop + wave) as i32);
             let glyph = &text[i..i + c.len_utf8()];
-            let style = TextStyleBuilder::new().baseline(Baseline::Top).build();
-            let shadow = MonoTextStyle::new(&FONT_9X15_BOLD, rgb(40, 0, 60));
-            let _ = Text::with_text_style(glyph, Point::zero(), shadow, style).draw(&mut Scaled {
-                target: s,
-                origin: Point::new(x + 3, y + 3),
-                scale: 2,
-            });
-            let _ = Text::with_text_style(glyph, Point::zero(), MonoTextStyle::new(&FONT_9X15_BOLD, color), style)
-                .draw(&mut Scaled {
-                    target: s,
-                    origin: Point::new(x, y),
-                    scale: 2,
-                });
+            let shadow = MonoTextStyle::new(&FONT_10X20, rgb(40, 0, 60));
+            let _ = Text::with_text_style(glyph, p + Point::new(2, 2), shadow, style).draw(s);
+            let color = MonoTextStyle::new(&FONT_10X20, hue(k as f32 * 22.0 - t * 260.0));
+            let _ = Text::with_text_style(glyph, p, color, style).draw(s);
         }
     }
 
     // rainbow underline growing out from the middle once the letters landed
     let grow = ((t - 1.6) / 0.5).clamp(0.0, 1.0);
-    let half = (grow * 110.0) as i32;
+    let half = (grow * 80.0) as i32;
     for x in -half..half {
         let c = hue(x as f32 * 3.0 + t * 300.0);
-        let _ = s.fill_solid(&Rectangle::new(Point::new(W / 2 + x, 116), Size::new(1, 3)), c);
+        let _ = s.fill_solid(&Rectangle::new(Point::new(W / 2 + x, 94), Size::new(1, 3)), c);
     }
 }
 
@@ -107,7 +95,7 @@ fn title_scene(s: &mut Strip, t: f32) {
 fn names_scene(s: &mut Strip, t: f32) {
     for y in s.rows() {
         let k = y as f32 / H as f32;
-        let c = rgb(10, (10.0 + 20.0 * k) as u8, (40.0 + 30.0 * k) as u8);
+        let c = rgb((40.0 + 30.0 * k) as u8, 8, (34.0 + 20.0 * k) as u8);
         let _ = s.fill_solid(&Rectangle::new(Point::new(0, y), Size::new(W as u32, 1)), c);
     }
 
