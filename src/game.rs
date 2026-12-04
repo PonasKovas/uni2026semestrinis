@@ -180,7 +180,8 @@ pub async fn run(display: &mut Display, relays: &mut [Output<'static>; 4]) {
                     clicks.stop(relays);
                     return;
                 }
-                Event::B0 => game.flap(),
+                Event::B0Down => game.flap(),
+                Event::B0Click | Event::Cursor => {}
             }
         }
 

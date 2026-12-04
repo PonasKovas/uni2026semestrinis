@@ -1,8 +1,8 @@
 //! Impedance analyzer firmware (STM32G431RB).
 //!
 //! Boot: title and credits on the LCD, then the main screen.
+//! BUT0: frequency sweep. BUT1 / BUT2: cursor right / left (hold for fast).
 //! BUT0 + BUT1 held for 2 s: switch to the secret game and back.
-//! Single buttons do nothing in analyzer mode for now.
 
 #![no_std]
 #![no_main]
@@ -16,12 +16,14 @@ use embassy_stm32::{
         self,
         vrefbuf::vals::{Hiz, Vrs},
     },
-    peripherals::{DMA1_CH1, USB},
+    peripherals::USB,
     rcc::{Hse, HseMode, Hsi48Config, Pll, PllMul, PllPreDiv, PllRDiv, PllSource, Sysclk, mux},
     spi::{self, Spi},
     time::mhz,
     vrefbuf::VoltageReferenceBuffer,
 };
+use core::sync::atomic::Ordering;
+
 use embassy_time::{Duration, Instant};
 
 use {defmt_rtt as _, panic_probe as _};
@@ -32,6 +34,7 @@ mod generator;
 mod gfx;
 mod intro;
 mod leds;
+mod measure;
 mod st7789;
 mod ui;
 mod usb;
@@ -39,11 +42,12 @@ mod usb;
 use buttons::{EVENTS, Event};
 use generator::Generator;
 use gfx::Display;
+use measure::{Analyzer, F_MAX, F_MIN, Fx, POINTS, Point, SHUNTS, Sampler};
+use ui::Status;
 use st7789::St7789;
 
 bind_interrupts!(pub struct Irqs {
     USB_LP => embassy_stm32::usb::InterruptHandler<USB>;
-    DMA1_CHANNEL1 => embassy_stm32::dma::InterruptHandler<DMA1_CH1>;
 });
 
 #[embassy_executor::main]
@@ -91,17 +95,18 @@ async fn main(spawner: Spawner) {
         Input::new(p.PB12, Pull::Up),
     ])));
     unwrap!(spawner.spawn(usb::usb_task(p.USB, p.PA12, p.PA11)));
-    unwrap!(spawner.spawn(generator::generator_task(Generator::new(
-        p.DAC3, p.DMA1_CH1, p.TIM6, p.OPAMP1, p.PA2
-    ))));
 
-    // shunt relays, one at a time
-    let mut relays = [
-        Output::new(p.PC6, Level::Low, Speed::Low),
-        Output::new(p.PC7, Level::Low, Speed::Low),
-        Output::new(p.PC8, Level::Low, Speed::Low),
-        Output::new(p.PC9, Level::Low, Speed::Low),
-    ];
+    let mut analyzer = Analyzer::new(
+        Generator::new(p.DAC3, p.DMA1_CH1, p.TIM6, p.OPAMP1, p.PA2),
+        Sampler::new(p.ADC1, p.ADC2, p.DMA1_CH2, p.TIM7),
+        // shunt relays, one at a time
+        [
+            Output::new(p.PC6, Level::Low, Speed::Low),
+            Output::new(p.PC7, Level::Low, Speed::Low),
+            Output::new(p.PC8, Level::Low, Speed::Low),
+            Output::new(p.PC9, Level::Low, Speed::Low),
+        ],
+    );
 
     let mut spi_config = spi::Config::default();
     // 170 MHz / 4 = 42.5 MHz. If the picture ever shows junk, try 21 MHz (mhz(22)).
@@ -116,6 +121,7 @@ async fn main(spawner: Spawner) {
     // backlight is active low
     let mut backlight = Output::new(p.PB7, Level::High, Speed::Low);
     lcd.init().await;
+    analyzer.idle().await;
     let mut display = Display::new(lcd);
     display
         .frame(|s| {
@@ -125,17 +131,67 @@ async fn main(spawner: Spawner) {
     backlight.set_low();
 
     intro::play(&mut display).await;
-    ui::draw_main(&mut display).await;
+    ui::draw_main(&mut display, Status::Ready, &[], None).await;
 
+    // the last sweep, `measured` points of it, and the cursor on it
+    let mut points = [Point::default(); POINTS];
+    let mut measured = 0;
+    let mut cursor = POINTS / 2;
     loop {
         match EVENTS.receive().await {
             Event::Toggle => {
                 info!("[game] hello");
-                game::run(&mut display, &mut relays).await;
+                game::run(&mut display, &mut analyzer.relays).await;
+                analyzer.idle().await;
                 info!("[game] bye");
-                ui::draw_main(&mut display).await;
+                buttons::CURSOR.store(0, Ordering::Relaxed);
+                let shown = (measured > 0).then_some(cursor);
+                ui::draw_main(&mut display, Status::Ready, &points[..measured], shown).await;
             }
-            Event::B0 => {}
+            Event::B0Click => {
+                measured = sweep(&mut analyzer, &mut display, &mut points).await;
+                ui::draw_main(&mut display, Status::Ready, &points[..measured], Some(cursor)).await;
+            }
+            Event::Cursor => {
+                // all the steps since the last redraw at once, wrapping around the ends
+                let steps = buttons::CURSOR.swap(0, Ordering::Relaxed);
+                if measured == POINTS && steps != 0 {
+                    cursor = (cursor as i32 + steps).rem_euclid(POINTS as i32) as usize;
+                    ui::draw_main(&mut display, Status::Ready, &points[..measured], Some(cursor)).await;
+                }
+            }
+            Event::B0Down => {}
         }
     }
+}
+
+/// One sweep (uncalibrated for now), drawn and logged point by point, red LED on meanwhile.
+/// Returns how many points it got.
+async fn sweep(analyzer: &mut Analyzer, display: &mut Display, points: &mut [Point; POINTS]) -> usize {
+    info!("[sweep] start, {} points {} Hz .. {} Hz", POINTS, Fx(F_MIN, 0), Fx(F_MAX, 0));
+    let start = Instant::now();
+    leds::red(true);
+    ui::draw_main(display, Status::Measuring(0), &[], None).await;
+    for i in 0..POINTS {
+        let p = analyzer.sweep_point(i).await;
+        info!(
+            "[sweep] {} Hz  |Z| {} ohm  phase {} deg  shunt {} ohm  B/A {}",
+            Fx(p.f, 1),
+            Fx(p.z.abs(), 2),
+            Fx(p.z.arg().to_degrees(), 2),
+            Fx(SHUNTS[p.shunt], 0),
+            Fx(p.ratio, 3)
+        );
+        points[i] = p;
+        let status = Status::Measuring(((i + 1) * 100 / POINTS) as u32);
+        ui::draw_new_point(display, status, &points[..=i]).await;
+        ui::draw_status(display, status).await;
+    }
+    analyzer.idle().await;
+    leds::red(false);
+    info!("[sweep] done in {} s", Fx(start.elapsed().as_millis() as f32 / 1000.0, 1));
+    // presses during the sweep don't count
+    while EVENTS.try_receive().is_ok() {}
+    buttons::CURSOR.store(0, Ordering::Relaxed);
+    POINTS
 }

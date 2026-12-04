@@ -29,10 +29,15 @@ impl Display {
 
     /// Draws one frame. `draw` runs once per strip and must draw the same scene every time.
     /// Yields after every strip (~2 ms), so other things (the relay rhythm) stay on time.
-    pub async fn frame(&mut self, mut draw: impl FnMut(&mut Strip)) {
-        let mut y0 = 0;
-        while y0 < H {
-            let h = STRIP_H.min(H - y0);
+    pub async fn frame(&mut self, draw: impl FnMut(&mut Strip)) {
+        self.frame_rows(0, H, draw).await;
+    }
+
+    /// Like [`frame`](Self::frame), but only redraws rows `y_from..y_to`, e.g. a status line.
+    pub async fn frame_rows(&mut self, y_from: i32, y_to: i32, mut draw: impl FnMut(&mut Strip)) {
+        let mut y0 = y_from;
+        while y0 < y_to {
+            let h = STRIP_H.min(y_to - y0);
             draw(&mut Strip {
                 buf: &mut self.buf[..],
                 y0,
