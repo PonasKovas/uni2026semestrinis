@@ -16,12 +16,18 @@ use embedded_graphics::{
 
 use crate::{
     gfx::{Display, H, Strip, W, put, rgb},
+    fit::{Fit, Value},
     measure::{Complex, DECADES, F_MIN, POINTS, Point as MPoint},
 };
 
 const CURVE: Rgb565 = rgb(90, 220, 255);
 const PHASE: Rgb565 = rgb(255, 170, 60);
 const PHASE_DIM: Rgb565 = rgb(150, 100, 40);
+// the fitted model, dashed over the measured curves
+const FIT: Rgb565 = rgb(235, 245, 255);
+const FIT_PHASE: Rgb565 = rgb(255, 225, 170);
+// the fitted main value's label
+const MAIN: Rgb565 = rgb(255, 210, 90);
 
 const BG: Rgb565 = rgb(8, 12, 26);
 const CARD: Rgb565 = rgb(16, 24, 44);
@@ -46,12 +52,20 @@ pub enum Status {
     Ready,
     /// percent done
     Measuring(u32),
+    /// fitting the circuit after a sweep
+    Computing,
 }
 
-/// The whole screen, with the curve through `points` (the ones measured so far) and the
-/// cursor on point `cursor`, if any.
-pub async fn draw_main(display: &mut Display, status: Status, points: &[MPoint], cursor: Option<usize>) {
-    display.frame(|s| main_screen(s, status, points, cursor)).await;
+/// The whole screen, with the curve through `points` (the ones measured so far), the cursor
+/// on point `cursor` and the fitted circuit, if any.
+pub async fn draw_main(
+    display: &mut Display,
+    status: Status,
+    points: &[MPoint],
+    cursor: Option<usize>,
+    fit: Option<&Fit>,
+) {
+    display.frame(|s| main_screen(s, status, points, cursor, fit)).await;
 }
 
 /// After a new point was added to `points`: redraws only the rows its line segment crosses.
@@ -59,45 +73,127 @@ pub async fn draw_new_point(display: &mut Display, status: Status, points: &[MPo
     let Some(last) = points.last() else { return };
     if points.len() == 1 {
         // first point: the "no data" text has to go
-        return draw_main(display, status, points, None).await;
+        return draw_main(display, status, points, None, None).await;
     }
     let prev = &points[points.len() - 2];
-    let ys = [plot_y(prev.z.abs()), plot_y(last.z.abs()), phase_y(prev.z), phase_y(last.z)];
-    let (lo, hi) = (ys.iter().min().unwrap_or(&PY), ys.iter().max().unwrap_or(&PY));
-    display.frame_rows(lo - 2, hi + 3, |s| main_screen(s, status, points, None)).await;
+    let scale = Scale::SWEEP;
+    let ys = [scale.y(prev.z.abs()), scale.y(last.z.abs()), Some(phase_y(prev.z)), Some(phase_y(last.z))];
+    let ys = ys.iter().flatten();
+    let (lo, hi) = (ys.clone().min().unwrap_or(&PY), ys.max().unwrap_or(&PY));
+    display.frame_rows(lo - 2, hi + 3, |s| main_screen(s, status, points, None, None)).await;
 }
 
-fn main_screen(s: &mut Strip, status: Status, points: &[MPoint], cursor: Option<usize>) {
+fn main_screen(s: &mut Strip, status: Status, points: &[MPoint], cursor: Option<usize>, fit: Option<&Fit>) {
     let _ = s.clear(BG);
     top_bar(s, status);
-    plot(s, points);
+    // fixed while sweeping (a new point only redraws a few rows), fitted to the curve after
+    let scale = if points.len() == POINTS { Scale::of(points) } else { Scale::SWEEP };
+    plot(s, points, scale);
+    if let Some(f) = fit {
+        fit_curves(s, points, f, scale);
+    }
     let at = cursor.and_then(|i| points.get(i));
     if let Some(p) = at {
-        cursor_marks(s, p);
+        cursor_marks(s, p, scale);
     }
-    readout(s, at);
+    readout(s, at, fit, points.len() == POINTS);
+}
+
+/// The fitted model's |Z| and phase, dashed, over the measured ones.
+fn fit_curves(s: &mut Strip, points: &[MPoint], fit: &Fit, scale: Scale) {
+    // (|Z|, phase) at the previous point; None above the chart
+    let mut prev: Option<(Point, Point)> = None;
+    for (i, p) in points.iter().enumerate() {
+        let z = fit.z(p.f);
+        let x = plot_x(p.f);
+        let now = scale.y(z.abs()).map(|y| (Point::new(x, y), Point::new(x, phase_y(z))));
+        if let (Some((m, ph)), Some((m2, ph2))) = (prev, now)
+            && i % 4 < 2
+        {
+            put(s, Line::new(ph, ph2).into_styled(PrimitiveStyle::with_stroke(FIT_PHASE, 1)));
+            put(s, Line::new(m, m2).into_styled(PrimitiveStyle::with_stroke(FIT, 1)));
+        }
+        prev = now;
+    }
 }
 
 /// Vertical line through the plot and a dot on each curve.
-fn cursor_marks(s: &mut Strip, p: &MPoint) {
+fn cursor_marks(s: &mut Strip, p: &MPoint, scale: Scale) {
     let x = plot_x(p.f);
     dotted_v(s, x, PY, PH, 2, rgb(230, 230, 240));
     let outline = |c| PrimitiveStyleBuilder::new().fill_color(c).stroke_color(Rgb565::WHITE).stroke_width(1).build();
-    put(s, Circle::with_center(Point::new(x, phase_y(p.z)), 5).into_styled(outline(PHASE)));
-    put(s, Circle::with_center(Point::new(x, plot_y(p.z.abs())), 6).into_styled(outline(CURVE)));
+    // above the chart: just the line (the values are still on the right)
+    if let Some(y) = scale.y(p.z.abs()) {
+        put(s, Circle::with_center(Point::new(x, phase_y(p.z)), 5).into_styled(outline(PHASE)));
+        put(s, Circle::with_center(Point::new(x, y), 6).into_styled(outline(CURVE)));
+    }
 }
 
 fn plot_x(f: f32) -> i32 {
     PX + (libm::log10f(f / F_MIN) / DECADES * PW as f32 + 0.5) as i32
 }
 
-/// |Z| on the 1 ohm .. 1 Mohm axis, clamped to its ends.
-fn plot_y(z: f32) -> i32 {
-    let d = libm::log10f(z.max(1e-3)).clamp(0.0, 6.0);
-    PY + PH - (d / 6.0 * PH as f32 + 0.5) as i32
+/// Past this the measurement is noise: such points aren't drawn, as if above the chart.
+const Z_MAX: f32 = 1e6;
+const Z_LABELS: [&str; 10] = ["1m", "10m", "100m", "1", "10", "100", "1k", "10k", "100k", "1M"];
+
+/// The |Z| axis: 10^lo .. 10^hi ohm.
+#[derive(Clone, Copy)]
+struct Scale {
+    lo: i32,
+    hi: i32,
 }
 
-/// Phase on the -90° (bottom) .. +90° (top) axis: 30° per |Z| decade line, clamped.
+impl Scale {
+    /// While sweeping: fixed, so a new point only redraws a few rows.
+    const SWEEP: Scale = Scale { lo: 0, hi: 6 };
+    /// lowest decade, 1 mohm (the labels start there)
+    const LOWEST: i32 = -3;
+    /// fewer decades would make the noise on a flat curve look like wiggles
+    const MIN_SPAN: i32 = 3;
+
+    /// Just the decades the curve uses (up to 1 Mohm), at least [`Self::MIN_SPAN`].
+    fn of(points: &[MPoint]) -> Self {
+        let (mut min, mut max) = (f32::MAX, 0.0f32);
+        for z in points.iter().map(|p| p.z.abs()).filter(|&z| z > 0.0 && z <= Z_MAX) {
+            min = min.min(z);
+            max = max.max(z);
+        }
+        if max == 0.0 {
+            return Self::SWEEP;
+        }
+        let mut lo = (libm::floorf(libm::log10f(min)) as i32).max(Self::LOWEST);
+        let mut hi = (libm::ceilf(libm::log10f(max)) as i32).max(lo + 1).min(6);
+        // widen around the curve, alternating sides
+        let mut up = true;
+        while hi - lo < Self::MIN_SPAN {
+            if (up && hi < 6) || lo <= Self::LOWEST {
+                hi += 1;
+            } else {
+                lo -= 1;
+            }
+            up = !up;
+        }
+        Self { lo, hi }
+    }
+
+    fn decade_px(self) -> f32 {
+        PH as f32 / (self.hi - self.lo) as f32
+    }
+
+    /// Screen y of |Z| = `z`, clamped at the bottom; `None` above the chart (over 1 Mohm).
+    fn y(self, z: f32) -> Option<i32> {
+        if z > Z_MAX {
+            return None;
+        }
+        // max/min, not clamp: clamp with bounds that aren't constants can panic, and its message
+        // pulls in core's float formatting (~10 KB of flash)
+        let d = (libm::log10f(z.max(1e-12)) - self.lo as f32).max(0.0).min((self.hi - self.lo) as f32);
+        Some(PY + PH - (d * self.decade_px() + 0.5) as i32)
+    }
+}
+
+/// Phase on the -90° (bottom) .. +90° (top) axis, clamped.
 fn phase_y(z: Complex) -> i32 {
     let deg = z.arg().to_degrees().clamp(-90.0, 90.0);
     PY + PH / 2 - (deg / 180.0 * PH as f32) as i32
@@ -125,6 +221,7 @@ fn top_bar(s: &mut Strip, status: Status) {
     let mut buf = *b"MATUOJAMA 100%";
     let (text, dot, color) = match status {
         Status::Ready => ("PARUOŠTA", rgb(60, 230, 120), rgb(160, 255, 190)),
+        Status::Computing => ("SKAIČIUOJAMA", rgb(255, 190, 60), rgb(255, 225, 150)),
         Status::Measuring(pct) => {
             let pct = pct.min(100);
             let digits = [b' ', b'0' + (pct / 10 % 10) as u8, b'0' + (pct % 10) as u8];
@@ -152,7 +249,7 @@ fn card(s: &mut Strip, area: Rectangle) {
         .draw(s);
 }
 
-fn plot(s: &mut Strip, points: &[MPoint]) {
+fn plot(s: &mut Strip, points: &[MPoint], scale: Scale) {
     card(s, Rectangle::new(Point::new(2, 16), Size::new(158, H as u32 - 18)));
 
     let small = MonoTextStyle::new(&FONT_4X6, DIM);
@@ -178,10 +275,14 @@ fn plot(s: &mut Strip, points: &[MPoint]) {
             dotted_v(s, x, PY, PH, 4, GRID_MINOR);
         }
     }
-    for d in 0..6 {
-        for m in 2..10 {
-            let y = PY + PH - d * DECADE_Y - (libm::log10f(m as f32) * DECADE_Y as f32) as i32;
-            dotted_h(s, PX, y, PW, 4, GRID_MINOR);
+    let dy = scale.decade_px();
+    // the in-between lines only when the decades are tall enough for them
+    if dy >= 12.0 {
+        for d in 0..scale.hi - scale.lo {
+            for m in 2..10 {
+                let y = PY + PH - ((d as f32 + libm::log10f(m as f32)) * dy) as i32;
+                dotted_h(s, PX, y, PW, 4, GRID_MINOR);
+            }
         }
     }
 
@@ -193,8 +294,9 @@ fn plot(s: &mut Strip, points: &[MPoint]) {
         let _ = Text::with_text_style(label, Point::new(x, PY + PH + 3), small, center).draw(s);
     }
     let right = TextStyleBuilder::new().alignment(Alignment::Right).baseline(Baseline::Middle).build();
-    for (d, label) in ["1", "10", "100", "1k", "10k", "100k", "1M"].iter().enumerate() {
-        let y = PY + PH - d as i32 * DECADE_Y;
+    for e in scale.lo..=scale.hi {
+        let label = Z_LABELS[(e - Scale::LOWEST) as usize];
+        let y = PY + PH - ((e - scale.lo) as f32 * dy + 0.5) as i32;
         dotted_h(s, PX, y, PW, 2, GRID);
         let _ = Text::with_text_style(label, Point::new(PX - 3, y), small, right).draw(s);
     }
@@ -216,54 +318,103 @@ fn plot(s: &mut Strip, points: &[MPoint]) {
         return;
     }
 
+    // |Z| and phase at a point; None above the chart (both left out there: the phase of a
+    // point that far up is noise too)
+    let at = |p: &MPoint| {
+        let x = plot_x(p.f);
+        scale.y(p.z.abs()).map(|y| (Point::new(x, y), Point::new(x, phase_y(p.z))))
+    };
+
     // phase under the |Z| curve, thinner
     let phase = PrimitiveStyle::with_stroke(PHASE, 1);
-    let at_phase = |p: &MPoint| Point::new(plot_x(p.f), phase_y(p.z));
     for pair in points.windows(2) {
-        put(s, Line::new(at_phase(&pair[0]), at_phase(&pair[1])).into_styled(phase));
+        if let (Some(a), Some(b)) = (at(&pair[0]), at(&pair[1])) {
+            put(s, Line::new(a.1, b.1).into_styled(phase));
+        }
     }
 
     // |Z| curve
     let curve = PrimitiveStyle::with_stroke(CURVE, 2);
-    let at = |p: &MPoint| Point::new(plot_x(p.f), plot_y(p.z.abs()));
-    if points.len() == 1 {
-        put(s, Rectangle::new(at(&points[0]) - Point::new(1, 1), Size::new(2, 2)).into_styled(PrimitiveStyle::with_fill(CURVE)));
+    if points.len() == 1
+        && let Some((m, _)) = at(&points[0])
+    {
+        put(s, Rectangle::new(m - Point::new(1, 1), Size::new(2, 2)).into_styled(PrimitiveStyle::with_fill(CURVE)));
     }
     for pair in points.windows(2) {
-        put(s, Line::new(at(&pair[0]), at(&pair[1])).into_styled(curve));
+        if let (Some(a), Some(b)) = (at(&pair[0]), at(&pair[1])) {
+            put(s, Line::new(a.0, b.0).into_styled(curve));
+        }
     }
 }
 
-fn readout(s: &mut Strip, at: Option<&MPoint>) {
+fn readout(s: &mut Strip, at: Option<&MPoint>, fit: Option<&Fit>, swept: bool) {
     let x = 164;
     card(s, Rectangle::new(Point::new(x, 16), Size::new(W as u32 - x as u32 - 2, H as u32 - 18)));
 
+    // title: what kind of part it is, or what's going on
     let top = TextStyleBuilder::new().baseline(Baseline::Top).build();
-    let _ = Text::with_text_style("KOMPONENTAS", Point::new(x + 4, 20), MonoTextStyle::new(&lt::FONT_6X10, DIM), top)
+    let center = TextStyleBuilder::new().alignment(Alignment::Center).baseline(Baseline::Top).build();
+    let (title, title_color) = match fit {
+        Some(f) => (f.kind.name(), Rgb565::WHITE),
+        None if swept => ("ATVIRA", DIM), // nothing to fit: open terminals
+        None => ("KOMPONENTAS", DIM),
+    };
+    let _ = Text::with_text_style(title, Point::new(x + 37, 20), MonoTextStyle::new(&lt::FONT_5X8, title_color), center)
         .draw(s);
 
-    let rows = [
-        ("R:", "...", "Ω", rgb(255, 110, 110)),
-        ("L:", "...", "H", rgb(110, 230, 140)),
-        ("C:", "...", "F", rgb(110, 170, 255)),
-    ];
-    for (i, (label, value, unit, color)) in rows.iter().enumerate() {
-        let y = 34 + i as i32 * 16;
-        let _ = Text::with_text_style(label, Point::new(x + 6, y), MonoTextStyle::new(&FONT_7X13_BOLD, *color), top)
-            .draw(s);
-        let _ = Text::with_text_style(value, Point::new(x + 27, y), MonoTextStyle::new(&FONT_7X13, TEXT), top)
-            .draw(s);
-        let _ = Text::with_text_style(unit, Point::new(x + 55, y), MonoTextStyle::new(&FONT_7X13, *color), top)
-            .draw(s);
+    // the main value big, the parasitics under it; one the data can't resolve is shown dim, as
+    // a bound ("<2.0nH")
+    let right = TextStyleBuilder::new().alignment(Alignment::Right).baseline(Baseline::Top).build();
+    let mut buf = Buf::new();
+    match fit {
+        None => {
+            let _ = Text::with_text_style("...", Point::new(x + 70, 31), MonoTextStyle::new(&FONT_7X13, DIM), right)
+                .draw(s);
+        }
+        Some(f) => {
+            for (i, part) in f.parts.iter().flatten().enumerate() {
+                let (y, label_font, value_font) = if i == 0 {
+                    (31, &FONT_7X13_BOLD, &FONT_7X13)
+                } else {
+                    (35 + i as i32 * 11, &FONT_6X10, &FONT_6X10)
+                };
+                let label_color = if i == 0 { MAIN } else { DIM };
+                let _ = Text::with_text_style(part.label, Point::new(x + 6, y), MonoTextStyle::new(label_font, label_color), top)
+                    .draw(s);
+                let (v, color) = match part.value {
+                    Value::Measured(v) => (v, if i == 0 { Rgb565::WHITE } else { TEXT }),
+                    Value::Below(v) => {
+                        buf.push("<");
+                        (v, DIM)
+                    }
+                    Value::Above(v) => {
+                        buf.push(">");
+                        (v, DIM)
+                    }
+                };
+                let text = si(&mut buf, v, part.unit);
+                let _ = Text::with_text_style(text, Point::new(x + 70, y), MonoTextStyle::new(value_font, color), right)
+                    .draw(s);
+                buf.clear();
+            }
+        }
     }
 
-    let _ = Rectangle::new(Point::new(x + 6, 85), Size::new(62, 1))
+    // how well the model matches the measurement
+    if let Some(f) = fit {
+        buf.push("PAKLAIDA ");
+        buf.fixed(f.err * 100.0, 1);
+        buf.push("%");
+        let _ = Text::with_text_style(buf.as_str(), Point::new(x + 37, 78), MonoTextStyle::new(&lt::FONT_4X6, DIM), center)
+            .draw(s);
+        buf.clear();
+    }
+
+    let _ = Rectangle::new(Point::new(x + 6, 86), Size::new(62, 1))
         .into_styled(PrimitiveStyle::with_fill(BORDER))
         .draw(s);
 
     // values at the cursor: label on the left, value right-aligned
-    let right = TextStyleBuilder::new().alignment(Alignment::Right).baseline(Baseline::Top).build();
-    let mut buf = Buf::new();
     let rows: [(&str, Rgb565); 3] = [("|Z|", CURVE), ("θ", PHASE), ("f", TEXT)];
     for (i, (label, color)) in rows.into_iter().enumerate() {
         let y = 90 + i as i32 * 12;

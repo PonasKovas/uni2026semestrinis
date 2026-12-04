@@ -29,6 +29,7 @@ use embassy_time::{Duration, Instant};
 use {defmt_rtt as _, panic_probe as _};
 
 mod buttons;
+mod fit;
 mod game;
 mod generator;
 mod gfx;
@@ -131,12 +132,13 @@ async fn main(spawner: Spawner) {
     backlight.set_low();
 
     intro::play(&mut display).await;
-    ui::draw_main(&mut display, Status::Ready, &[], None).await;
+    ui::draw_main(&mut display, Status::Ready, &[], None, None).await;
 
     // the last sweep, `measured` points of it, and the cursor on it
     let mut points = [Point::default(); POINTS];
     let mut measured = 0;
     let mut cursor = POINTS / 2;
+    let mut fitted: Option<fit::Fit> = None;
     loop {
         match EVENTS.receive().await {
             Event::Toggle => {
@@ -146,18 +148,23 @@ async fn main(spawner: Spawner) {
                 info!("[game] bye");
                 buttons::CURSOR.store(0, Ordering::Relaxed);
                 let shown = (measured > 0).then_some(cursor);
-                ui::draw_main(&mut display, Status::Ready, &points[..measured], shown).await;
+                ui::draw_main(&mut display, Status::Ready, &points[..measured], shown, fitted.as_ref()).await;
             }
             Event::B0Click => {
                 measured = sweep(&mut analyzer, &mut display, &mut points).await;
-                ui::draw_main(&mut display, Status::Ready, &points[..measured], Some(cursor)).await;
+                ui::draw_status(&mut display, Status::Computing).await;
+                let t0 = Instant::now();
+                fitted = fit::fit(&points[..measured]);
+                info!("[fit] took {} ms", t0.elapsed().as_millis());
+                log_fit(fitted.as_ref());
+                ui::draw_main(&mut display, Status::Ready, &points[..measured], Some(cursor), fitted.as_ref()).await;
             }
             Event::Cursor => {
                 // all the steps since the last redraw at once, wrapping around the ends
                 let steps = buttons::CURSOR.swap(0, Ordering::Relaxed);
                 if measured == POINTS && steps != 0 {
                     cursor = (cursor as i32 + steps).rem_euclid(POINTS as i32) as usize;
-                    ui::draw_main(&mut display, Status::Ready, &points[..measured], Some(cursor)).await;
+                    ui::draw_main(&mut display, Status::Ready, &points[..measured], Some(cursor), fitted.as_ref()).await;
                 }
             }
             Event::B0Down => {}
@@ -171,7 +178,7 @@ async fn sweep(analyzer: &mut Analyzer, display: &mut Display, points: &mut [Poi
     info!("[sweep] start, {} points {} Hz .. {} Hz", POINTS, Fx(F_MIN, 0), Fx(F_MAX, 0));
     let start = Instant::now();
     leds::red(true);
-    ui::draw_main(display, Status::Measuring(0), &[], None).await;
+    ui::draw_main(display, Status::Measuring(0), &[], None, None).await;
     for i in 0..POINTS {
         let p = analyzer.sweep_point(i).await;
         info!(
@@ -194,4 +201,19 @@ async fn sweep(analyzer: &mut Analyzer, display: &mut Display, points: &mut [Poi
     while EVENTS.try_receive().is_ok() {}
     buttons::CURSOR.store(0, Ordering::Relaxed);
     POINTS
+}
+
+fn log_fit(fit: Option<&fit::Fit>) {
+    let Some(f) = fit else {
+        info!("[fit] nothing to fit (open?)");
+        return;
+    };
+    info!("[fit] {}, error {} %", f.kind, Fx(f.err * 100.0, 2));
+    for part in f.parts.iter().flatten() {
+        match part.value {
+            fit::Value::Measured(v) => info!("[fit]   {} = {} {}", part.label, v, part.unit),
+            fit::Value::Below(v) => info!("[fit]   {} < {} {} (not resolved)", part.label, v, part.unit),
+            fit::Value::Above(v) => info!("[fit]   {} > {} {} (not resolved)", part.label, v, part.unit),
+        }
+    }
 }

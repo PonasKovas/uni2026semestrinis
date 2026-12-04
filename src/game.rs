@@ -6,7 +6,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use embassy_stm32::gpio::Output;
 use embassy_time::{Duration, Instant};
 use embedded_graphics::{
-    mono_font::{MonoTextStyle, iso_8859_13::{FONT_7X13_BOLD, FONT_10X20}},
+    mono_font::{MonoTextStyle, iso_8859_13::{FONT_6X10, FONT_10X20}},
     pixelcolor::Rgb565,
     prelude::*,
     primitives::{PrimitiveStyle, PrimitiveStyleBuilder, Rectangle, RoundedRectangle},
@@ -352,7 +352,7 @@ fn draw(s: &mut Strip, g: &Game) {
                     .into_styled(panel),
             );
             let small = |s: &mut Strip, text: &str, y: i32, c: Rgb565| {
-                put(s, Text::with_text_style(text, Point::new(W / 2, y), MonoTextStyle::new(&FONT_7X13_BOLD, c), center));
+                put(s, Text::with_text_style(text, Point::new(W / 2, y), MonoTextStyle::new(&FONT_6X10, c), center));
             };
             small(s, "ŽAIDIMAS BAIGTAS", 34, rgb(200, 50, 60));
             small(s, num(&mut buf, "TAŠKAI: ", g.score), 54, rgb(60, 40, 20));

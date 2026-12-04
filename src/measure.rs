@@ -116,7 +116,7 @@ impl Plan {
         let adc_div = dac_div * c;
 
         let record = (n * adc_div) as f32 / CLK;
-        let reps = ((CAPTURE_MAX / record) as u32).clamp(1, BUF_LEN as u32 / n);
+        let reps = ((CAPTURE_MAX / record) as u32).max(1).min(BUF_LEN as u32 / n);
 
         Self {
             f: CLK / (n * dac_div) as f32,

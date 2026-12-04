@@ -5,7 +5,8 @@ use embassy_time::Instant;
 use embedded_graphics::{
     mono_font::{
         MonoTextStyle,
-        iso_8859_7::{FONT_9X15_BOLD, FONT_10X20},
+        iso_8859_7::FONT_9X15_BOLD,
+        iso_8859_13::FONT_10X20,
     },
     prelude::*,
     primitives::Rectangle,
