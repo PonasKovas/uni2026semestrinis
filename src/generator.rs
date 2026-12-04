@@ -1,8 +1,5 @@
-//! Test signal: 1 kHz sine from DAC3_CH1 (internal only) -> OPAMP1 follower -> PA2 (DAC_OUT).
-//! TIM6 TRGO paces the DAC, DMA feeds it from a sine table in circular mode.
-//!
-//! Until [`generator_task`] starts, triggering is off and [`Generator::set`] puts a value out
-//! right away, for a static check of the DAC + OPAMP before the sine starts.
+//! Signal generator: 1 kHz sine from DAC3_CH1 (internal only) -> OPAMP1 follower -> PA2
+//! (DAC_OUT). TIM6 TRGO paces the DAC, DMA feeds it from a sine table in circular mode.
 //!
 //! DAC3 sits on AHB, which only takes 32-bit writes. embassy's `DacChannel::write` does 16-bit
 //! DMA writes there (bus error), so the DMA is set up here by hand with 32-bit words.
@@ -12,7 +9,7 @@ use core::f32::consts::PI;
 use defmt::info;
 use embassy_stm32::{
     Peri,
-    dac::{self, Ch1, ChannelTrigger, DacChannel, Value},
+    dac::{self, Ch1, ChannelTrigger, DacChannel},
     dma::{self, TransferOptions},
     mode::Blocking,
     opamp::{OpAmp, OpAmpOutput, OpAmpSpeed},
@@ -36,7 +33,8 @@ static TABLE: ConstStaticCell<[u32; TABLE_LEN]> = ConstStaticCell::new([0; TABLE
 static OPAMP: StaticCell<OpAmp<'static, OPAMP1>> = StaticCell::new();
 
 pub struct Generator {
-    dac: DacChannel<'static, Blocking>,
+    /// only kept alive: it set the DAC up, the task drives it through registers
+    _dac: DacChannel<'static, Blocking>,
     dma: dma::Channel<'static>,
     request: dma::Request,
     _out: OpAmpOutput<'static, OPAMP1>,
@@ -68,17 +66,12 @@ impl Generator {
         tim.start();
 
         Self {
-            dac,
+            _dac: dac,
             dma,
             request,
             _out: out,
             _tim: tim,
         }
-    }
-
-    /// Only works before [`generator_task`] takes over.
-    pub fn set(&mut self, code: u16) {
-        self.dac.set(Value::Bit12Right(code));
     }
 }
 
@@ -116,10 +109,7 @@ pub async fn generator_task(mut generator: Generator) -> ! {
         )
     };
 
-    info!(
-        "[generator] {} Hz sine on PA2 (TP13), ±1.1 V expected at GEN_OUT (TP2)",
-        SINE_HZ
-    );
+    info!("[generator] {} Hz sine running", SINE_HZ);
 
     // circular DMA never completes; dropping the transfer would stop it
     transfer.await;

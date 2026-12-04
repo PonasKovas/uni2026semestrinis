@@ -1,9 +1,6 @@
-//! Both LEDs, shared: the heartbeat task blinks the yellow one, the intro drives both to the beat.
+//! Both LEDs, shared: the heartbeat task blinks the yellow one, the game flashes the red one.
 
-use core::{
-    cell::RefCell,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use core::cell::RefCell;
 
 use embassy_stm32::gpio::Output;
 use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex};
@@ -15,9 +12,6 @@ struct Leds {
 }
 
 static LEDS: Mutex<CriticalSectionRawMutex, RefCell<Option<Leds>>> = Mutex::new(RefCell::new(None));
-
-/// While set, the heartbeat leaves the yellow LED alone (the intro blinks it to the beat).
-pub static PARTY: AtomicBool = AtomicBool::new(false);
 
 pub fn init(yellow: Output<'static>, red: Output<'static>) {
     LEDS.lock(|l| *l.borrow_mut() = Some(Leds { yellow, red }));
@@ -31,11 +25,6 @@ fn with(f: impl FnOnce(&mut Leds)) {
     });
 }
 
-/// LED2, PA8
-pub fn yellow(on: bool) {
-    with(|l| l.yellow.set_level(on.into()));
-}
-
 /// LED3, PB15
 pub fn red(on: bool) {
     with(|l| l.red.set_level(on.into()));
@@ -46,8 +35,6 @@ pub fn red(on: bool) {
 pub async fn heartbeat_task() -> ! {
     loop {
         Timer::after_millis(250).await;
-        if !PARTY.load(Ordering::Relaxed) {
-            with(|l| l.yellow.toggle());
-        }
+        with(|l| l.yellow.toggle());
     }
 }

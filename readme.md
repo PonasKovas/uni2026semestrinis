@@ -6,18 +6,19 @@ Chip: **STM32G431RBT3**. Pins and peripheral setup: [firmware_pinmap.md](firmwar
 cargo run --release
 ```
 
-## Bring-up test
+## Use
 
-At boot each block checks itself once and logs an `ok` or `FAIL` line
-(clocks, VREFBUF, buttons, VREF+, DAC + OPAMP, generator, channel A).
-The LCD (intro, then main screen) is checked by eye, the relays by ear (they play along with the intro).
+- At boot: title and credits on the LCD, then the main screen.
+- Yellow LED blinks at 2 Hz.
 
-- BUT0 + BUT2 together: play the next pig animation (6 of them, relays click along).
-  The one at boot is `BOOT_ANIM` in `src/intro/mod.rs`.
-  Single buttons do nothing for now. The DUT test code (`Dut::test`) is kept but not on a button.
-- Yellow LED blinks at 2 Hz. During the intro both LEDs blink to the beat.
-- USB serial echo:
+## Code
 
-```
-socat READLINE /dev/ttyACM0,raw,echo=0
-```
+| File | What |
+|---|---|
+| `main.rs` | clocks, VREFBUF, peripherals, the main loop |
+| `generator.rs` | 1 kHz sine: DAC3 → OPAMP1 → PA2, TIM6 + DMA |
+| `st7789.rs`, `gfx.rs` | LCD driver, strip renderer for embedded-graphics |
+| `ui.rs` | main screen |
+| `intro.rs` | boot title and credits |
+| `buttons.rs`, `leds.rs` | button events, LEDs |
+| `usb.rs` | USB CDC device |
