@@ -8,6 +8,7 @@
 #![no_std]
 #![no_main]
 
+use core::sync::atomic::Ordering;
 use defmt::{info, unwrap, warn};
 use embassy_executor::Spawner;
 use embassy_stm32::{
@@ -24,15 +25,14 @@ use embassy_stm32::{
     time::mhz,
     vrefbuf::VoltageReferenceBuffer,
 };
-use core::sync::atomic::Ordering;
 
 use embassy_time::{Duration, Instant};
 
 use {defmt_rtt as _, panic_probe as _};
 
 mod buttons;
-mod drive;
 mod cal;
+mod drive;
 mod fit;
 mod game;
 mod generator;
@@ -49,8 +49,8 @@ use buttons::{EVENTS, Event};
 use generator::Generator;
 use gfx::Display;
 use measure::{Analyzer, F_MAX, F_MIN, Fx, POINTS, Sampler};
-use ui::Status;
 use st7789::St7789;
+use ui::Status;
 
 bind_interrupts!(pub struct Irqs {
     USB_LP => embassy_stm32::usb::InterruptHandler<USB>;
@@ -74,7 +74,9 @@ async fn main(spawner: Spawner) {
     });
     config.rcc.sys = Sysclk::PLL1_R;
     config.rcc.boost = true;
-    config.rcc.hsi48 = Some(Hsi48Config { sync_from_usb: true });
+    config.rcc.hsi48 = Some(Hsi48Config {
+        sync_from_usb: true,
+    });
     config.rcc.mux.clk48sel = mux::Clk48sel::HSI48;
     config.rcc.mux.adc12sel = mux::Adcsel::SYS;
     let p = embassy_stm32::init(config);
@@ -178,7 +180,9 @@ async fn main(spawner: Spawner) {
                 }
             }
             Event::Calibrate => {
-                if let Some(new) = cal::run(&mut analyzer, &mut display, &mut flash, cal_scratch).await {
+                if let Some(new) =
+                    cal::run(&mut analyzer, &mut display, &mut flash, cal_scratch).await
+                {
                     set_calibration(&mut analyzer, Some(new));
                     // the last sweep was corrected with the old calibration (or none)
                     state::with(|s| {
@@ -208,7 +212,12 @@ fn set_calibration(analyzer: &mut Analyzer, cal: Option<&'static cal::Calibratio
 /// One sweep (corrected if calibrated) into `state`, drawn and logged point by point, red LED
 /// on meanwhile. Leaves `state` busy: the caller fits and releases it.
 async fn sweep(analyzer: &mut Analyzer, display: &mut Display) {
-    info!("[sweep] start, {} points {} Hz .. {} Hz", POINTS, Fx(F_MIN, 0), Fx(F_MAX, 0));
+    info!(
+        "[sweep] start, {} points {} Hz .. {} Hz",
+        POINTS,
+        Fx(F_MIN, 0),
+        Fx(F_MAX, 0)
+    );
     let start = Instant::now();
     leds::red(true);
     state::with(|s| {
@@ -229,7 +238,10 @@ async fn sweep(analyzer: &mut Analyzer, display: &mut Display) {
     }
     analyzer.idle().await;
     leds::red(false);
-    info!("[sweep] done in {} s", Fx(start.elapsed().as_millis() as f32 / 1000.0, 1));
+    info!(
+        "[sweep] done in {} s",
+        Fx(start.elapsed().as_millis() as f32 / 1000.0, 1)
+    );
     // presses during the sweep don't count
     while EVENTS.try_receive().is_ok() {}
     buttons::CURSOR.store(0, Ordering::Relaxed);
@@ -244,8 +256,14 @@ fn log_fit(fit: Option<&fit::Fit>) {
     for part in f.parts.iter().flatten() {
         match part.value {
             fit::Value::Measured(v) => info!("[fit]   {} = {} {}", part.label, v, part.unit),
-            fit::Value::Below(v) => info!("[fit]   {} < {} {} (not resolved)", part.label, v, part.unit),
-            fit::Value::Above(v) => info!("[fit]   {} > {} {} (not resolved)", part.label, v, part.unit),
+            fit::Value::Below(v) => info!(
+                "[fit]   {} < {} {} (not resolved)",
+                part.label, v, part.unit
+            ),
+            fit::Value::Above(v) => info!(
+                "[fit]   {} > {} {} (not resolved)",
+                part.label, v, part.unit
+            ),
         }
     }
 }

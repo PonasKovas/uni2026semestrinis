@@ -38,13 +38,18 @@ impl Handler for Control {
 
     // Bulk-Only Reset: nothing to reset, every command stands alone
     fn control_out(&mut self, req: Request, _data: &[u8]) -> Option<OutResponse> {
-        (req.request_type == RequestType::Class && req.recipient == Recipient::Interface && req.request == 0xFF)
+        (req.request_type == RequestType::Class
+            && req.recipient == Recipient::Interface
+            && req.request == 0xFF)
             .then_some(OutResponse::Accepted)
     }
 
     // Get Max LUN: one drive
     fn control_in<'a>(&'a mut self, req: Request, buf: &'a mut [u8]) -> Option<InResponse<'a>> {
-        if req.request_type == RequestType::Class && req.recipient == Recipient::Interface && req.request == 0xFE {
+        if req.request_type == RequestType::Class
+            && req.recipient == Recipient::Interface
+            && req.request == 0xFE
+        {
             buf[0] = 0;
             return Some(InResponse::Accepted(&buf[..1]));
         }
@@ -150,7 +155,9 @@ async fn storage(mut ep_in: impl EndpointIn, mut ep_out: impl EndpointOut) {
                 }
                 // REQUEST SENSE
                 0x03 => {
-                    reply[..18].copy_from_slice(&[0x70, 0, sense.0, 0, 0, 0, 0, 10, 0, 0, 0, 0, sense.1, 0, 0, 0, 0, 0]);
+                    reply[..18].copy_from_slice(&[
+                        0x70, 0, sense.0, 0, 0, 0, 0, 10, 0, 0, 0, 0, sense.1, 0, 0, 0, 0, 0,
+                    ]);
                     sense = NO_SENSE;
                     &reply[..18]
                 }
@@ -206,7 +213,11 @@ async fn storage(mut ep_in: impl EndpointIn, mut ep_out: impl EndpointOut) {
                 }
                 // anything else, writes too: refused (the PC still gets to send its data)
                 other => {
-                    sense = if other == 0x2A { WRITE_PROTECTED } else { BAD_COMMAND };
+                    sense = if other == 0x2A {
+                        WRITE_PROTECTED
+                    } else {
+                        BAD_COMMAND
+                    };
                     ok = false;
                     &[]
                 }
@@ -216,7 +227,12 @@ async fn storage(mut ep_in: impl EndpointIn, mut ep_out: impl EndpointOut) {
                 let len = data.len().min(expected);
                 if len > 0 || (sent == 0 && expected > 0) {
                     // a short answer ends in a short packet, or a zero-length one if it's whole packets
-                    let _ = ep_in.write_transfer(&data[..len], len < expected && len % PACKET as usize == 0).await;
+                    let _ = ep_in
+                        .write_transfer(
+                            &data[..len],
+                            len < expected && len.is_multiple_of(PACKET as usize),
+                        )
+                        .await;
                 }
                 sent += len;
             } else {

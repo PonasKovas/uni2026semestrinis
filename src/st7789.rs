@@ -65,8 +65,15 @@ impl St7789 {
     fn set_window(&mut self, x: u16, y: u16, w: u16, h: u16) {
         let (x0, y0) = (x + X_OFF, y + Y_OFF);
         let (x1, y1) = (x0 + w - 1, y0 + h - 1);
-        self.cmd(0x2A, &[(x0 >> 8) as u8, x0 as u8, (x1 >> 8) as u8, x1 as u8]); // CASET
-        self.cmd(0x2B, &[(y0 >> 8) as u8, y0 as u8, (y1 >> 8) as u8, y1 as u8]); // RASET
+        // CASET, RASET: the columns and rows the next pixels go to
+        self.cmd(
+            0x2A,
+            &[(x0 >> 8) as u8, x0 as u8, (x1 >> 8) as u8, x1 as u8],
+        );
+        self.cmd(
+            0x2B,
+            &[(y0 >> 8) as u8, y0 as u8, (y1 >> 8) as u8, y1 as u8],
+        );
     }
 
     /// `data` is w * h big-endian RGB565 pixels, row by row.

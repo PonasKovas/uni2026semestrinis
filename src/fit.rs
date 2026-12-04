@@ -81,7 +81,9 @@ impl Fit {
 
     /// The fitted circuit's impedance at `f` Hz (unresolved parasitics left out).
     pub fn z(&self, f: f32) -> Complex {
-        let (re, im) = self.topology.z(&self.p, 2.0 * core::f64::consts::PI * f as f64);
+        let (re, im) = self
+            .topology
+            .z(&self.p, 2.0 * core::f64::consts::PI * f as f64);
         Complex::new(re as f32, im as f32)
     }
 }
@@ -223,7 +225,10 @@ impl Data {
             z: [Complex::default(); POINTS],
             n: 0,
         };
-        for p in points.iter().filter(|p| p.ratio >= MIN_RATIO && p.z.abs() > 0.0 && p.z.abs() <= MAX_Z) {
+        for p in points
+            .iter()
+            .filter(|p| p.ratio >= MIN_RATIO && p.z.abs() > 0.0 && p.z.abs() <= MAX_Z)
+        {
             d.w[d.n] = 2.0 * core::f32::consts::PI * p.f;
             d.z[d.n] = p.z;
             d.n += 1;
@@ -240,13 +245,15 @@ impl Data {
     /// inductor.
     fn classify(&self) -> Kind {
         let quarter = core::f32::consts::FRAC_PI_4;
-        let reactive = (0..self.n).filter(|&i| libm::fabsf(self.z[i].arg()) > quarter).count();
+        let reactive = (0..self.n)
+            .filter(|&i| libm::fabsf(self.z[i].arg()) > quarter)
+            .count();
         if (reactive as f32) < REACTIVE_SHARE * self.n as f32 {
             return Kind::Resistor;
         }
         let (mut run, mut last) = (0, 0i8);
-        for i in 0..self.n {
-            let a = self.z[i].arg();
+        for z in &self.z[..self.n] {
+            let a = z.arg();
             let s = if a > quarter {
                 1
             } else if a < -quarter {
@@ -254,10 +261,18 @@ impl Data {
             } else {
                 0
             };
-            run = if s != 0 && s == last { run + 1 } else { (s != 0) as usize };
+            run = if s != 0 && s == last {
+                run + 1
+            } else {
+                (s != 0) as usize
+            };
             last = s;
             if run >= RUN {
-                return if s > 0 { Kind::Inductor } else { Kind::Capacitor };
+                return if s > 0 {
+                    Kind::Inductor
+                } else {
+                    Kind::Capacitor
+                };
             }
         }
         Kind::Resistor
@@ -278,9 +293,9 @@ impl Data {
         let rp_edge = z[lo].abs() / edge;
 
         let (mut sw, mut sr) = (0.0, 0.0);
-        for i in 0..n {
+        for (i, zi) in z.iter().enumerate() {
             sw += weight(i);
-            sr += weight(i) * z[i].re;
+            sr += weight(i) * zi.re;
         }
         let r_series = (sr / sw).max(zmin * 1e-3);
 
@@ -288,11 +303,19 @@ impl Data {
             Topology::Rl => {
                 // a |Z| peak inside the range is the parallel resonance: L only from the points
                 // below it (above it the part is capacitive), C from where it is
-                let peak = (0..n).max_by(|&a, &b| z[a].abs().total_cmp(&z[b].abs())).unwrap_or(0);
+                let peak = (0..n)
+                    .max_by(|&a, &b| z[a].abs().total_cmp(&z[b].abs()))
+                    .unwrap_or(0);
                 let resonance = peak > 0 && peak < hi;
                 let below = if resonance { peak } else { n };
-                let l = lsq1(below, |i| w[i], |i| z[i].im, weight).filter(|&l| l > 0.0).unwrap_or(l_edge);
-                let c = if resonance { 1.0 / (w[peak] * w[peak] * l) } else { c_edge };
+                let l = lsq1(below, |i| w[i], |i| z[i].im, weight)
+                    .filter(|&l| l > 0.0)
+                    .unwrap_or(l_edge);
+                let c = if resonance {
+                    1.0 / (w[peak] * w[peak] * l)
+                } else {
+                    c_edge
+                };
                 [r_series as f64, l as f64, c as f64, 1.0]
             }
             Topology::Cap => {
@@ -360,7 +383,9 @@ impl Data {
                 mat[a][a] *= 1.0 + lambda;
                 rhs[a] = -jtr[a];
             }
-            let Some(step) = solve(mat, rhs, m) else { break };
+            let Some(step) = solve(mat, rhs, m) else {
+                break;
+            };
             let mut trial = p;
             for a in 0..m {
                 let k = at[a];
@@ -416,13 +441,18 @@ impl Data {
 }
 
 /// Weighted least squares y ≈ a·φ.
-fn lsq1(n: usize, phi: impl Fn(usize) -> f32, y: impl Fn(usize) -> f32, w: impl Fn(usize) -> f32) -> Option<f32> {
+fn lsq1(
+    n: usize,
+    phi: impl Fn(usize) -> f32,
+    y: impl Fn(usize) -> f32,
+    w: impl Fn(usize) -> f32,
+) -> Option<f32> {
     let (mut s11, mut s1y) = (0.0, 0.0);
     for i in 0..n {
         s11 += w(i) * phi(i) * phi(i);
         s1y += w(i) * phi(i) * y(i);
     }
-    (s11 > 0.0).then(|| s1y / s11)
+    (s11 > 0.0).then_some(s1y / s11)
 }
 
 /// Weighted least squares y ≈ a·φ1 + b·φ2.

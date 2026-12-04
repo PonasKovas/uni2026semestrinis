@@ -24,7 +24,10 @@ pub struct Display {
 
 impl Display {
     pub fn new(lcd: St7789) -> Self {
-        Self { lcd, buf: BUF.take() }
+        Self {
+            lcd,
+            buf: BUF.take(),
+        }
     }
 
     /// Draws one frame. `draw` runs once per strip and must draw the same scene every time.
@@ -45,7 +48,8 @@ impl Display {
             });
             let n = (W * h) as usize;
             // pixels are already stored big-endian, as the panel wants them
-            let bytes = unsafe { core::slice::from_raw_parts(self.buf.as_ptr() as *const u8, n * 2) };
+            let bytes =
+                unsafe { core::slice::from_raw_parts(self.buf.as_ptr() as *const u8, n * 2) };
             self.lcd.write_area(0, y0 as u16, W as u16, h as u16, bytes);
             y0 += h;
             embassy_futures::yield_now().await;
@@ -77,7 +81,10 @@ impl DrawTarget for Strip<'_> {
     type Color = Rgb565;
     type Error = Infallible;
 
-    fn draw_iter<I: IntoIterator<Item = Pixel<Rgb565>>>(&mut self, pixels: I) -> Result<(), Infallible> {
+    fn draw_iter<I: IntoIterator<Item = Pixel<Rgb565>>>(
+        &mut self,
+        pixels: I,
+    ) -> Result<(), Infallible> {
         for Pixel(p, c) in pixels {
             let y = p.y - self.y0;
             if (0..W).contains(&p.x) && (0..self.h).contains(&y) {
@@ -113,7 +120,7 @@ pub fn hue(h: f32) -> Rgb565 {
     hsv(h, 1.0, 1.0)
 }
 
-pub fn hsv(h: f32, s: f32, v: f32) -> Rgb565 {
+fn hsv(h: f32, s: f32, v: f32) -> Rgb565 {
     let h = libm::fmodf(libm::fmodf(h, 360.0) + 360.0, 360.0) / 60.0;
     let i = h as i32;
     let f = h - i as f32;
@@ -156,7 +163,11 @@ pub fn vgradient(s: &mut Strip, y0: i32, y1: i32, top: (u8, u8, u8), bottom: (u8
     for y in rows.start.max(y0)..rows.end.min(y1) {
         let k = (y - y0) as f32 / (y1 - y0 - 1).max(1) as f32;
         let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * k) as u8;
-        let c = rgb(mix(top.0, bottom.0), mix(top.1, bottom.1), mix(top.2, bottom.2));
+        let c = rgb(
+            mix(top.0, bottom.0),
+            mix(top.1, bottom.1),
+            mix(top.2, bottom.2),
+        );
         let _ = s.fill_solid(&Rectangle::new(Point::new(0, y), Size::new(W as u32, 1)), c);
     }
 }

@@ -73,7 +73,11 @@ pub static SCRATCH: ConstStaticCell<Scratch> = ConstStaticCell::new(Scratch {
     cal: Calibration {
         magic: 0,
         version: 0,
-        coef: [[Coef { yo: ZERO, zs: ZERO, k: ZERO }; GRID]; 4],
+        coef: [[Coef {
+            yo: ZERO,
+            zs: ZERO,
+            k: ZERO,
+        }; GRID]; 4],
         crc: 0,
         _pad: 0,
     },
@@ -166,7 +170,9 @@ pub async fn run(
     info!("[cal] start");
     // the grid point closest to 1 kHz, for the sanity checks
     let k1k = (0..GRID)
-        .min_by(|&a, &b| libm::fabsf(grid_freq(a) - 1000.0).total_cmp(&libm::fabsf(grid_freq(b) - 1000.0)))
+        .min_by(|&a, &b| {
+            libm::fabsf(grid_freq(a) - 1000.0).total_cmp(&libm::fabsf(grid_freq(b) - 1000.0))
+        })
         .unwrap_or(0);
 
     for (n, &(standard, shunts)) in STEPS.iter().enumerate() {
@@ -203,7 +209,10 @@ pub async fn run(
                     if cancelled() {
                         return cancel();
                     }
-                    let z = analyzer.measure_fixed(grid_point(k), shunt, CAL_TIME).await.z;
+                    let z = analyzer
+                        .measure_fixed(grid_point(k), shunt, CAL_TIME)
+                        .await
+                        .z;
                     store(scratch, standard, shunt, k, z);
                     screen.progress = Some((si * GRID + k + 1) as f32 / total);
                     ui::draw_cal_progress(display, &screen).await;
@@ -221,7 +230,11 @@ pub async fn run(
             if ok {
                 break;
             }
-            warn!("[cal] step {} doesn't look right: {} ohm at 1 kHz", n + 1, Fx(found, 2));
+            warn!(
+                "[cal] step {} doesn't look right: {} ohm at 1 kHz",
+                n + 1,
+                Fx(found, 2)
+            );
             screen.progress = None;
             screen.message = Some(("VERTĖ NETINKA", true));
             screen.found = Some((found, "Ω"));
@@ -277,8 +290,8 @@ fn compute(scratch: &mut Scratch) {
     let load_term = |c: &Coef, zstd: Complex| zstd * (ONE - c.k * c.yo) / (c.k - c.zs);
 
     // the 100 ohm shunts first
-    for shunt in 0..3 {
-        for c in coef[shunt].iter_mut() {
+    for row in coef.iter_mut().take(3) {
+        for c in row.iter_mut() {
             c.k = load_term(c, Complex::new(R100, 0.0));
         }
     }
@@ -292,7 +305,11 @@ fn compute(scratch: &mut Scratch) {
     let low: (f32, f32) = (0..GRID)
         .filter(|&k| grid_freq(k) < 1000.0)
         .fold((0.0, 0.0), |(s, n), k| (s + r10k[k].re, n + 1.0));
-    let scale = if low.1 > 0.0 { R10K / (low.0 / low.1) } else { 1.0 };
+    let scale = if low.1 > 0.0 {
+        R10K / (low.0 / low.1)
+    } else {
+        1.0
+    };
     for z in r10k.iter_mut() {
         *z = z.scale(scale);
     }

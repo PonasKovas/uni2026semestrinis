@@ -50,7 +50,11 @@ pub async fn buttons_task(buttons: [Input<'static>; 3]) -> ! {
     let mut held = [(0u32, 0u32); 2];
     loop {
         Timer::after_millis(POLL_MS as u64).await;
-        let now = [buttons[0].is_low(), buttons[1].is_low(), buttons[2].is_low()];
+        let now = [
+            buttons[0].is_low(),
+            buttons[1].is_low(),
+            buttons[2].is_low(),
+        ];
 
         if now[0] && !prev[0] {
             let _ = EVENTS.try_send(Event::B0Down);
@@ -74,7 +78,11 @@ pub async fn buttons_task(buttons: [Input<'static>; 3]) -> ! {
                 *ms += POLL_MS;
                 if *ms >= REPEAT_AFTER_MS {
                     *since += POLL_MS;
-                    let every = if *ms < FAST_AFTER_MS { REPEAT_MS } else { FAST_REPEAT_MS };
+                    let every = if *ms < FAST_AFTER_MS {
+                        REPEAT_MS
+                    } else {
+                        FAST_REPEAT_MS
+                    };
                     if *since >= every {
                         *since = 0;
                         cursor(step);

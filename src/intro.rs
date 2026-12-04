@@ -3,10 +3,7 @@
 
 use embassy_time::Instant;
 use embedded_graphics::{
-    mono_font::{
-        MonoTextStyle,
-        iso_8859_13::FONT_10X20,
-    },
+    mono_font::{MonoTextStyle, iso_8859_13::FONT_10X20},
     prelude::*,
     primitives::Rectangle,
     text::{Alignment, Baseline, Text, TextStyleBuilder},
@@ -86,7 +83,10 @@ fn title_scene(s: &mut Strip, t: f32) {
     let half = (grow * 80.0) as i32;
     for x in -half..half {
         let c = hue(x as f32 * 3.0 + t * 300.0);
-        let _ = s.fill_solid(&Rectangle::new(Point::new(W / 2 + x, 94), Size::new(1, 3)), c);
+        let _ = s.fill_solid(
+            &Rectangle::new(Point::new(W / 2 + x, 94), Size::new(1, 3)),
+            c,
+        );
     }
 }
 
@@ -102,13 +102,22 @@ fn names_scene(s: &mut Strip, t: f32) {
     let gap = 36.0;
     let travel = H as f32 + gap * NAMES.len() as f32 + 20.0;
     let y_first = H as f32 + 10.0 - t / NAMES_SECS * travel;
-    let center = TextStyleBuilder::new().alignment(Alignment::Center).baseline(Baseline::Middle).build();
+    let center = TextStyleBuilder::new()
+        .alignment(Alignment::Center)
+        .baseline(Baseline::Middle)
+        .build();
     for (i, name) in NAMES.iter().enumerate() {
         let y = (y_first + i as f32 * gap) as i32;
         let color = hue(i as f32 * 110.0 + t * 120.0);
         let style = MonoTextStyle::new(&FONT_10X20, color);
         let _ = Text::with_text_style(name, Point::new(W / 2, y), style, center).draw(s);
         let half = 50;
-        let _ = s.fill_solid(&Rectangle::new(Point::new(W / 2 - half, y + 13), Size::new(2 * half as u32, 1)), color);
+        let _ = s.fill_solid(
+            &Rectangle::new(
+                Point::new(W / 2 - half, y + 13),
+                Size::new(2 * half as u32, 1),
+            ),
+            color,
+        );
     }
 }

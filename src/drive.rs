@@ -122,7 +122,14 @@ fn fat(layout: &Layout, b: &mut [u8; SECTOR]) {
     for &(start, size) in layout.0.iter() {
         let clusters = size.div_ceil(SECTOR).max(1) as u32;
         for c in start..start + clusters {
-            set(c, if c + 1 == start + clusters { 0xFFF } else { (c + 1) as u16 });
+            set(
+                c,
+                if c + 1 == start + clusters {
+                    0xFFF
+                } else {
+                    (c + 1) as u16
+                },
+            );
         }
     }
 }
@@ -227,7 +234,11 @@ fn info(o: &mut impl Out, points: &[Point], fit: Option<&Fit>, html: bool) {
     o.text("Matavimas: ");
     int(o, points.len() as i32);
     o.text(" taškų, 10 Hz - 2 MHz\nKalibruota: ");
-    o.text(if CALIBRATED.load(Ordering::Relaxed) { "taip\n" } else { "ne\n" });
+    o.text(if CALIBRATED.load(Ordering::Relaxed) {
+        "taip\n"
+    } else {
+        "ne\n"
+    });
     let Some(f) = fit else {
         o.text("Komponentas: atvira grandinė\n");
         return;
@@ -262,7 +273,17 @@ fn info(o: &mut impl Out, points: &[Point], fit: Option<&Fit>, html: bool) {
 fn csv(o: &mut impl Out, points: &[Point]) {
     o.text("f_Hz,Z_ohm,faze_deg,R_ohm,X_ohm,suntas_ohm\n");
     for p in points {
-        for (i, v) in [p.f, p.z.abs(), p.z.arg().to_degrees(), p.z.re, p.z.im, SHUNTS[p.shunt]].into_iter().enumerate() {
+        for (i, v) in [
+            p.f,
+            p.z.abs(),
+            p.z.arg().to_degrees(),
+            p.z.re,
+            p.z.im,
+            SHUNTS[p.shunt],
+        ]
+        .into_iter()
+        .enumerate()
+        {
             if i > 0 {
                 o.text(",");
             }
@@ -339,7 +360,8 @@ const HTML_HEAD: &str = r#"<!DOCTYPE html><html lang=lt><meta charset=utf-8><tit
 canvas{background:#2a0e24;border:1px solid #7d3269;max-width:100%}#h{color:#ffaad7;height:1.4em}</style>
 <h2>Impedanso analizatorius</h2><pre>"#;
 
-const HTML_DATA: &str = "</pre><div id=h></div><canvas id=c width=960 height=480></canvas><script>\nD=[\n";
+const HTML_DATA: &str =
+    "</pre><div id=h></div><canvas id=c width=960 height=480></canvas><script>\nD=[\n";
 
 const HTML_TAIL: &str = r#"];
 const c=document.getElementById('c'),g=c.getContext('2d'),W=c.width,H=c.height,L=64,R=48,T=16,B=36,lg=Math.log10;

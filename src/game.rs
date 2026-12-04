@@ -6,7 +6,10 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use embassy_stm32::gpio::Output;
 use embassy_time::{Duration, Instant};
 use embedded_graphics::{
-    mono_font::{MonoTextStyle, iso_8859_13::{FONT_6X10, FONT_10X20}},
+    mono_font::{
+        MonoTextStyle,
+        iso_8859_13::{FONT_6X10, FONT_10X20},
+    },
     pixelcolor::Rgb565,
     prelude::*,
     primitives::{PrimitiveStyle, PrimitiveStyleBuilder, Rectangle, RoundedRectangle},
@@ -68,7 +71,11 @@ impl Game {
             y: 55.0,
             vy: 0.0,
             flap_t: -1.0,
-            pipes: [Pipe { x: 0.0, gap_y: 0.0, scored: false }; 3],
+            pipes: [Pipe {
+                x: 0.0,
+                gap_y: 0.0,
+                scored: false,
+            }; 3],
             score: 0,
             seed,
             scroll: 0.0,
@@ -157,7 +164,10 @@ impl Game {
         }
         self.pipes.iter().any(|p| {
             let (px0, px1) = (p.x as i32, p.x as i32 + PIPE_W);
-            let (gap0, gap1) = ((p.gap_y - PIPE_GAP / 2.0) as i32, (p.gap_y + PIPE_GAP / 2.0) as i32);
+            let (gap0, gap1) = (
+                (p.gap_y - PIPE_GAP / 2.0) as i32,
+                (p.gap_y + PIPE_GAP / 2.0) as i32,
+            );
             x1 > px0 && x0 < px1 && (y0 < gap0 || y1 > gap1)
         })
     }
@@ -262,12 +272,39 @@ const BODY: [&[u8; 16]; 12] = [
     b"................",
 ];
 /// wing pixels (column, row), up and down
-const WING_UP: [(i32, i32); 9] = [(5, 0), (6, 0), (4, 1), (5, 1), (6, 1), (7, 1), (5, 2), (6, 2), (7, 2)];
-const WING_DOWN: [(i32, i32); 9] = [(4, 5), (5, 5), (6, 5), (7, 5), (4, 6), (5, 6), (6, 6), (5, 7), (6, 7)];
+const WING_UP: [(i32, i32); 9] = [
+    (5, 0),
+    (6, 0),
+    (4, 1),
+    (5, 1),
+    (6, 1),
+    (7, 1),
+    (5, 2),
+    (6, 2),
+    (7, 2),
+];
+const WING_DOWN: [(i32, i32); 9] = [
+    (4, 5),
+    (5, 5),
+    (6, 5),
+    (7, 5),
+    (4, 6),
+    (5, 6),
+    (6, 6),
+    (5, 7),
+    (6, 7),
+];
 
 fn draw(s: &mut Strip, g: &Game) {
     let block = |s: &mut Strip, x: i32, y: i32, w: i32, h: i32, c: Rgb565| {
-        put(s, Rectangle::new(Point::new(x, y), Size::new(w.max(0) as u32, h.max(0) as u32)).into_styled(PrimitiveStyle::with_fill(c)));
+        put(
+            s,
+            Rectangle::new(
+                Point::new(x, y),
+                Size::new(w.max(0) as u32, h.max(0) as u32),
+            )
+            .into_styled(PrimitiveStyle::with_fill(c)),
+        );
     };
     let scroll = g.scroll as i32;
 
@@ -282,7 +319,10 @@ fn draw(s: &mut Strip, g: &Game) {
     // pipes
     for p in g.pipes.iter() {
         let x = p.x as i32;
-        let (gap0, gap1) = ((p.gap_y - PIPE_GAP / 2.0) as i32, (p.gap_y + PIPE_GAP / 2.0) as i32);
+        let (gap0, gap1) = (
+            (p.gap_y - PIPE_GAP / 2.0) as i32,
+            (p.gap_y + PIPE_GAP / 2.0) as i32,
+        );
         for (y0, y1, cap_y) in [(0, gap0, gap0 - 9), (gap1, GROUND, gap1)] {
             block(s, x, y0, PIPE_W, y1 - y0, rgb(80, 190, 60));
             block(s, x + 4, y0, 5, y1 - y0, rgb(150, 230, 110));
@@ -302,7 +342,8 @@ fn draw(s: &mut Strip, g: &Game) {
     }
 
     // pig: wings down for a moment after each flap, upside down legs-up when dead
-    let wing_down = g.t - g.flap_t < 0.12 || (g.state == State::Ready && (g.t * 6.0) as i32 % 2 == 0);
+    let wing_down =
+        g.t - g.flap_t < 0.12 || (g.state == State::Ready && (g.t * 6.0) as i32 % 2 == 0);
     let dead = matches!(g.state, State::Dead(_));
     let top = g.y as i32;
     for (row, line) in BODY.iter().enumerate() {
@@ -316,7 +357,14 @@ fn draw(s: &mut Strip, g: &Game) {
                 b'w' => Rgb565::WHITE,
                 _ => continue,
             };
-            block(s, PIG_X + col as i32 * PX, top + r as i32 * PX, PX, PX, color);
+            block(
+                s,
+                PIG_X + col as i32 * PX,
+                top + r as i32 * PX,
+                PX,
+                PX,
+                color,
+            );
         }
     }
     if !dead {
@@ -326,20 +374,44 @@ fn draw(s: &mut Strip, g: &Game) {
     }
 
     // text
-    let center = TextStyleBuilder::new().alignment(Alignment::Center).baseline(Baseline::Middle).build();
+    let center = TextStyleBuilder::new()
+        .alignment(Alignment::Center)
+        .baseline(Baseline::Middle)
+        .build();
     let shadowed = |s: &mut Strip, text: &str, p: Point, c: Rgb565| {
-        put(s, Text::with_text_style(text, p + Point::new(2, 2), MonoTextStyle::new(&FONT_10X20, rgb(0, 0, 0)), center));
-        put(s, Text::with_text_style(text, p, MonoTextStyle::new(&FONT_10X20, c), center));
+        put(
+            s,
+            Text::with_text_style(
+                text,
+                p + Point::new(2, 2),
+                MonoTextStyle::new(&FONT_10X20, rgb(0, 0, 0)),
+                center,
+            ),
+        );
+        put(
+            s,
+            Text::with_text_style(text, p, MonoTextStyle::new(&FONT_10X20, c), center),
+        );
     };
     let mut buf = [0u8; 16];
     match g.state {
         State::Ready => {
-            shadowed(s, "SKRAIDANTI KIAULĖ", Point::new(W / 2, 24), rgb(255, 220, 80));
+            shadowed(
+                s,
+                "SKRAIDANTI KIAULĖ",
+                Point::new(W / 2, 24),
+                rgb(255, 220, 80),
+            );
             if (g.t * 2.0) as i32 % 2 == 0 {
                 shadowed(s, "SPAUSK B0", Point::new(W / 2, 96), Rgb565::WHITE);
             }
         }
-        State::Playing => shadowed(s, num(&mut buf, "", g.score), Point::new(W / 2, 16), Rgb565::WHITE),
+        State::Playing => shadowed(
+            s,
+            num(&mut buf, "", g.score),
+            Point::new(W / 2, 16),
+            Rgb565::WHITE,
+        ),
         State::Dead(_) => {
             let panel = PrimitiveStyleBuilder::new()
                 .fill_color(rgb(250, 235, 190))
@@ -348,15 +420,31 @@ fn draw(s: &mut Strip, g: &Game) {
                 .build();
             put(
                 s,
-                RoundedRectangle::with_equal_corners(Rectangle::new(Point::new(W / 2 - 70, 22), Size::new(140, 74)), Size::new(8, 8))
-                    .into_styled(panel),
+                RoundedRectangle::with_equal_corners(
+                    Rectangle::new(Point::new(W / 2 - 70, 22), Size::new(140, 74)),
+                    Size::new(8, 8),
+                )
+                .into_styled(panel),
             );
             let small = |s: &mut Strip, text: &str, y: i32, c: Rgb565| {
-                put(s, Text::with_text_style(text, Point::new(W / 2, y), MonoTextStyle::new(&FONT_6X10, c), center));
+                put(
+                    s,
+                    Text::with_text_style(
+                        text,
+                        Point::new(W / 2, y),
+                        MonoTextStyle::new(&FONT_6X10, c),
+                        center,
+                    ),
+                );
             };
             small(s, "ŽAIDIMAS BAIGTAS", 34, rgb(200, 50, 60));
             small(s, num(&mut buf, "TAŠKAI: ", g.score), 54, rgb(60, 40, 20));
-            small(s, num(&mut buf, "REKORDAS: ", BEST.load(Ordering::Relaxed)), 70, rgb(60, 40, 20));
+            small(
+                s,
+                num(&mut buf, "REKORDAS: ", BEST.load(Ordering::Relaxed)),
+                70,
+                rgb(60, 40, 20),
+            );
             small(s, "B0: DAR KARTĄ", 86, rgb(120, 90, 60));
         }
     }

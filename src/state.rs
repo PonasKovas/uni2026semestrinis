@@ -26,7 +26,8 @@ pub struct Sweep {
 
 // Filled in by `init` at boot. A plain initial value would sit in flash as well: `None` of
 // an `Option<Fit>` isn't all zero bytes, so it couldn't go in .bss (3 KB of flash).
-static SWEEP: Mutex<ThreadModeRawMutex, RefCell<MaybeUninit<Sweep>>> = Mutex::new(RefCell::new(MaybeUninit::uninit()));
+static SWEEP: Mutex<ThreadModeRawMutex, RefCell<MaybeUninit<Sweep>>> =
+    Mutex::new(RefCell::new(MaybeUninit::uninit()));
 
 /// Before anything uses [`with`].
 pub fn init() {

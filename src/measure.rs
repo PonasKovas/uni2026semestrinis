@@ -119,7 +119,9 @@ impl Plan {
         let adc_div = dac_div * c;
 
         let record = (n * adc_div) as f32 / CLK;
-        let reps = ((CAPTURE_MAX / record) as u32).max(1).min(BUF_LEN as u32 / n);
+        let reps = ((CAPTURE_MAX / record) as u32)
+            .max(1)
+            .min(BUF_LEN as u32 / n);
 
         Self {
             f: CLK / (n * dac_div) as f32,
@@ -184,7 +186,10 @@ impl Sub for Complex {
 impl Mul for Complex {
     type Output = Self;
     fn mul(self, o: Self) -> Self {
-        Self::new(self.re * o.re - self.im * o.im, self.re * o.im + self.im * o.re)
+        Self::new(
+            self.re * o.re - self.im * o.im,
+            self.re * o.im + self.im * o.re,
+        )
     }
 }
 
@@ -192,7 +197,10 @@ impl Div for Complex {
     type Output = Self;
     fn div(self, o: Self) -> Self {
         let d = o.re * o.re + o.im * o.im;
-        Self::new((self.re * o.re + self.im * o.im) / d, (self.im * o.re - self.re * o.im) / d)
+        Self::new(
+            (self.re * o.re + self.im * o.im) / d,
+            (self.im * o.re - self.re * o.im) / d,
+        )
     }
 }
 
@@ -246,7 +254,7 @@ impl Analyzer {
     }
 
     /// Returns false if the generator was already there (nothing changed, nothing to settle).
-    pub fn set_freq(&mut self, plan: &Plan) -> bool {
+    fn set_freq(&mut self, plan: &Plan) -> bool {
         if self.playing == Some((plan.n, plan.dac_div)) {
             return false;
         }
@@ -256,7 +264,7 @@ impl Analyzer {
     }
 
     /// Break before make: only one relay on at a time. `None` = all open.
-    pub async fn select_shunt(&mut self, shunt: Option<usize>) {
+    async fn select_shunt(&mut self, shunt: Option<usize>) {
         if self.shunt == shunt {
             return;
         }
@@ -359,8 +367,16 @@ impl Analyzer {
     /// `min_time` seconds.
     pub async fn measure_fixed(&mut self, i: usize, shunt: usize, min_time: f32) -> Point {
         let plan = Plan::new(sweep_freq(i));
-        let settle = if self.set_freq(&plan) { (1.0 / plan.f).min(0.4) } else { 0.0 };
-        let relay = if self.shunt == Some(shunt) { 0.0 } else { RELAY_SETTLE };
+        let settle = if self.set_freq(&plan) {
+            (1.0 / plan.f).min(0.4)
+        } else {
+            0.0
+        };
+        let relay = if self.shunt == Some(shunt) {
+            0.0
+        } else {
+            RELAY_SETTLE
+        };
         self.select_shunt(Some(shunt)).await;
         Timer::after(dur(settle.max(relay))).await;
         self.measure_for(&plan, min_time).await
@@ -380,7 +396,11 @@ impl Analyzer {
 /// phase-continuously, so the disturbance is small); the first point of a sweep jumps from
 /// wherever the generator was, so it gets longer.
 fn settle_secs(i: usize, f: f32) -> f32 {
-    if i == 0 { 0.3 } else { (1.0 / f).clamp(0.002, 0.4) }
+    if i == 0 {
+        0.3
+    } else {
+        (1.0 / f).clamp(0.002, 0.4)
+    }
 }
 
 fn best_shunt(z: f32) -> usize {
@@ -398,7 +418,10 @@ fn dft(samples: &[u32], k: u32) -> (Complex, Complex) {
     let m = samples.len() as u32;
     let (mut a, mut b) = (Complex::default(), Complex::default());
     // rotate by one step per sample, re-anchored every 32 samples to keep the error down
-    let step = Complex::new(cosf(2.0 * PI * k as f32 / m as f32), -sinf(2.0 * PI * k as f32 / m as f32));
+    let step = Complex::new(
+        cosf(2.0 * PI * k as f32 / m as f32),
+        -sinf(2.0 * PI * k as f32 / m as f32),
+    );
     let mut w = Complex::new(1.0, 0.0);
     for (i, &v) in samples.iter().enumerate() {
         if i % 32 == 0 {
@@ -468,7 +491,8 @@ impl Sampler {
                 w.set_l(0);
                 w.set_sq(0, ch);
             });
-            adc.smpr().modify(|w| w.set_smp(ch as usize, SampleTime::CYCLES6_5));
+            adc.smpr()
+                .modify(|w| w.set_smp(ch as usize, SampleTime::CYCLES6_5));
             adc.cfgr().modify(|w| w.set_cont(false));
         }
         // the master's trigger starts both
@@ -501,7 +525,8 @@ impl Sampler {
 
         ch.cr().modify(|w| w.set_en(false));
         pac::DMA1.ifcr().write(|w| w.set_gif(1, true));
-        ch.par().write_value(pac::ADC12_COMMON.cdr().as_ptr() as u32);
+        ch.par()
+            .write_value(pac::ADC12_COMMON.cdr().as_ptr() as u32);
         ch.mar().write_value(self.buf.as_ptr() as u32);
         ch.ndtr().write(|w| w.set_ndt(n as u16));
         ch.cr().write(|w| {
