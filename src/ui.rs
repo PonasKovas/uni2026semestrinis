@@ -29,7 +29,7 @@ use crate::{
 const CURVE: Rgb565 = rgb(255, 95, 185); // |Z|: hot pink
 const PHASE: Rgb565 = rgb(190, 150, 255); // phase: lilac, so the two curves stay apart
 const PHASE_DIM: Rgb565 = rgb(125, 100, 175);
-// the fitted model, dashed over the measured curves
+// the fitted model, dashed under the measured curves
 const FIT: Rgb565 = rgb(255, 230, 245);
 const FIT_PHASE: Rgb565 = rgb(230, 215, 255);
 // the fitted main value's label
@@ -131,10 +131,7 @@ fn main_screen(
     } else {
         Scale::SWEEP
     };
-    plot(s, points, scale);
-    if let Some(f) = fit {
-        fit_curves(s, points, f, scale);
-    }
+    plot(s, points, fit, scale);
     let at = cursor.and_then(|i| points.get(i));
     if let Some(p) = at {
         cursor_marks(s, p, scale);
@@ -142,7 +139,7 @@ fn main_screen(
     readout(s, at, fit, points.len() == POINTS);
 }
 
-/// The fitted model's |Z| and phase, dashed, over the measured ones.
+/// The fitted model's |Z| and phase, dashed, under the measured ones.
 fn fit_curves(s: &mut Strip, points: &[MPoint], fit: &Fit, scale: Scale) {
     // (|Z|, phase) at the previous point; None above the chart
     let mut prev: Option<(Point, Point)> = None;
@@ -337,7 +334,7 @@ fn card(s: &mut Strip, area: Rectangle) {
         .draw(s);
 }
 
-fn plot(s: &mut Strip, points: &[MPoint], scale: Scale) {
+fn plot(s: &mut Strip, points: &[MPoint], fit: Option<&Fit>, scale: Scale) {
     card(
         s,
         Rectangle::new(Point::new(2, 16), Size::new(158, H as u32 - 18)),
@@ -452,6 +449,11 @@ fn plot(s: &mut Strip, points: &[MPoint], scale: Scale) {
         )
         .draw(s);
         return;
+    }
+
+    // the model first, so the measured curves stay on top where the two match
+    if let Some(f) = fit {
+        fit_curves(s, points, f, scale);
     }
 
     // |Z| and phase at a point; None above the chart (both left out there: the phase of a
