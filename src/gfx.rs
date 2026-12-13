@@ -115,28 +115,7 @@ pub const fn rgb(r: u8, g: u8, b: u8) -> Rgb565 {
     Rgb565::new(r >> 3, g >> 2, b >> 3)
 }
 
-/// Fully saturated color around the color wheel, `h` in degrees (any value).
-pub fn hue(h: f32) -> Rgb565 {
-    hsv(h, 1.0, 1.0)
-}
-
-fn hsv(h: f32, s: f32, v: f32) -> Rgb565 {
-    let h = libm::fmodf(libm::fmodf(h, 360.0) + 360.0, 360.0) / 60.0;
-    let i = h as i32;
-    let f = h - i as f32;
-    let (p, q, t) = (v * (1.0 - s), v * (1.0 - s * f), v * (1.0 - s * (1.0 - f)));
-    let (r, g, b) = match i {
-        0 => (v, t, p),
-        1 => (q, v, p),
-        2 => (p, v, t),
-        3 => (p, q, v),
-        4 => (t, p, v),
-        _ => (v, p, q),
-    };
-    rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)
-}
-
-/// Cheap repeatable "random" number for sparkles and stars.
+/// Cheap repeatable "random" number, for the game's pipes.
 pub fn hash(mut x: u32) -> u32 {
     x ^= x >> 16;
     x = x.wrapping_mul(0x7feb_352d);

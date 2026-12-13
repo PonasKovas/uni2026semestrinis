@@ -13,42 +13,38 @@ use embedded_graphics::{
     },
     pixelcolor::Rgb565,
     prelude::*,
-    primitives::{
-        Circle, Line, PrimitiveStyle, PrimitiveStyleBuilder, Rectangle, RoundedRectangle,
-    },
+    primitives::{Circle, Line, PrimitiveStyle, Rectangle},
     text::{Alignment, Baseline, Text, TextStyleBuilder},
 };
 
 use crate::{
     fit::{Fit, Value},
-    gfx::{Display, H, Strip, W, put, rgb},
+    gfx::{Display, Strip, W, put, rgb},
     measure::{Complex, DECADES, F_MIN, POINTS, Point as MPoint},
     state,
 };
 
-const CURVE: Rgb565 = rgb(255, 95, 185); // |Z|: hot pink
-const PHASE: Rgb565 = rgb(190, 150, 255); // phase: lilac, so the two curves stay apart
-const PHASE_DIM: Rgb565 = rgb(125, 100, 175);
+const CURVE: Rgb565 = rgb(255, 220, 0); // |Z|: yellow
+const PHASE: Rgb565 = rgb(0, 200, 255); // phase: cyan
+const PHASE_DIM: Rgb565 = rgb(0, 120, 160);
 // the fitted model, dashed under the measured curves
-const FIT: Rgb565 = rgb(255, 230, 245);
-const FIT_PHASE: Rgb565 = rgb(230, 215, 255);
+const FIT: Rgb565 = rgb(150, 150, 150);
 // the fitted main value's label
-const MAIN: Rgb565 = rgb(255, 170, 215);
+const MAIN: Rgb565 = Rgb565::WHITE;
 
-const WARN: Rgb565 = rgb(255, 170, 90);
-const GOOD: Rgb565 = rgb(140, 240, 190);
-const BAD: Rgb565 = rgb(255, 90, 115);
+const WARN: Rgb565 = rgb(255, 150, 0);
+const GOOD: Rgb565 = rgb(0, 220, 0);
+const BAD: Rgb565 = rgb(255, 60, 60);
 
 /// Whether the measurements are calibrated: the plot says so when they aren't.
 pub static CALIBRATED: AtomicBool = AtomicBool::new(false);
 
-const BG: Rgb565 = rgb(24, 8, 20); // deep plum
-const CARD: Rgb565 = rgb(42, 14, 36);
-const BORDER: Rgb565 = rgb(125, 50, 105);
-const TEXT: Rgb565 = rgb(255, 228, 242);
-const DIM: Rgb565 = rgb(170, 110, 150);
-const GRID: Rgb565 = rgb(88, 36, 72);
-const GRID_MINOR: Rgb565 = rgb(54, 20, 44);
+const BG: Rgb565 = Rgb565::BLACK;
+const BORDER: Rgb565 = rgb(100, 100, 100);
+const TEXT: Rgb565 = Rgb565::WHITE;
+const DIM: Rgb565 = rgb(140, 140, 140);
+const GRID: Rgb565 = rgb(70, 70, 70);
+const GRID_MINOR: Rgb565 = rgb(35, 35, 35);
 
 // plot area: 10 Hz .. 2 MHz (24 px a decade) by 6 decades of |Z| (1 ohm .. 1 Mohm)
 const PX: i32 = 28;
@@ -154,7 +150,7 @@ fn fit_curves(s: &mut Strip, points: &[MPoint], fit: &Fit, scale: Scale) {
         {
             put(
                 s,
-                Line::new(ph, ph2).into_styled(PrimitiveStyle::with_stroke(FIT_PHASE, 1)),
+                Line::new(ph, ph2).into_styled(PrimitiveStyle::with_stroke(FIT, 1)),
             );
             put(
                 s,
@@ -168,23 +164,17 @@ fn fit_curves(s: &mut Strip, points: &[MPoint], fit: &Fit, scale: Scale) {
 /// Vertical line through the plot and a dot on each curve.
 fn cursor_marks(s: &mut Strip, p: &MPoint, scale: Scale) {
     let x = plot_x(p.f);
-    dotted_v(s, x, PY, PH, 2, rgb(255, 215, 238));
-    let outline = |c| {
-        PrimitiveStyleBuilder::new()
-            .fill_color(c)
-            .stroke_color(Rgb565::WHITE)
-            .stroke_width(1)
-            .build()
-    };
+    dotted_v(s, x, PY, PH, 2, TEXT);
     // above the chart: just the line (the values are still on the right)
     if let Some(y) = scale.y(p.z.abs()) {
         put(
             s,
-            Circle::with_center(Point::new(x, phase_y(p.z)), 5).into_styled(outline(PHASE)),
+            Circle::with_center(Point::new(x, phase_y(p.z)), 5)
+                .into_styled(PrimitiveStyle::with_fill(PHASE)),
         );
         put(
             s,
-            Circle::with_center(Point::new(x, y), 6).into_styled(outline(CURVE)),
+            Circle::with_center(Point::new(x, y), 5).into_styled(PrimitiveStyle::with_fill(CURVE)),
         );
     }
 }
@@ -273,15 +263,7 @@ pub async fn draw_status(display: &mut Display, status: Status) {
 }
 
 fn top_bar(s: &mut Strip, status: Status) {
-    for y in 0..13 {
-        let k = y as f32 / 13.0;
-        let c = rgb(
-            (95.0 + 70.0 * k) as u8,
-            (20.0 + 20.0 * k) as u8,
-            (70.0 + 45.0 * k) as u8,
-        );
-        let _ = s.fill_solid(&Rectangle::new(Point::new(0, y), Size::new(W as u32, 1)), c);
-    }
+    let _ = s.fill_solid(&Rectangle::new(Point::zero(), Size::new(W as u32, 13)), BG);
     let top = TextStyleBuilder::new().baseline(Baseline::Top).build();
     let _ = Text::with_text_style(
         "IMPEDANSO ANALIZATORIUS",
@@ -291,10 +273,10 @@ fn top_bar(s: &mut Strip, status: Status) {
     )
     .draw(s);
     let mut buf = *b"MATUOJAMA 100%";
-    let (text, dot, color) = match status {
-        Status::Ready => ("PARUOŠTA", rgb(255, 130, 205), rgb(255, 205, 232)),
-        Status::Computing => ("SKAIČIUOJAMA", rgb(200, 140, 255), rgb(230, 205, 255)),
-        Status::Calibrating => ("KALIBRAVIMAS", rgb(170, 160, 255), rgb(215, 210, 255)),
+    let (text, color) = match status {
+        Status::Ready => ("PARUOŠTA", DIM),
+        Status::Computing => ("SKAIČIUOJAMA", TEXT),
+        Status::Calibrating => ("KALIBRAVIMAS", TEXT),
         Status::Measuring(pct) => {
             let pct = pct.min(100);
             let digits = [b' ', b'0' + (pct / 10 % 10) as u8, b'0' + (pct % 10) as u8];
@@ -303,17 +285,10 @@ fn top_bar(s: &mut Strip, status: Status) {
             if pct < 10 {
                 buf[11] = b' ';
             }
-            (
-                core::str::from_utf8(&buf).unwrap_or(""),
-                rgb(255, 190, 60),
-                rgb(255, 225, 150),
-            )
+            (core::str::from_utf8(&buf).unwrap_or(""), CURVE)
         }
     };
     let x = W - 4 - text.chars().count() as i32 * 6;
-    let _ = Circle::with_center(Point::new(x - 6, 6), 6)
-        .into_styled(PrimitiveStyle::with_fill(dot))
-        .draw(s);
     let _ = Text::with_text_style(
         text,
         Point::new(x, 2),
@@ -323,23 +298,7 @@ fn top_bar(s: &mut Strip, status: Status) {
     .draw(s);
 }
 
-fn card(s: &mut Strip, area: Rectangle) {
-    let style = PrimitiveStyleBuilder::new()
-        .fill_color(CARD)
-        .stroke_color(BORDER)
-        .stroke_width(1)
-        .build();
-    let _ = RoundedRectangle::with_equal_corners(area, Size::new(5, 5))
-        .into_styled(style)
-        .draw(s);
-}
-
 fn plot(s: &mut Strip, points: &[MPoint], fit: Option<&Fit>, scale: Scale) {
-    card(
-        s,
-        Rectangle::new(Point::new(2, 16), Size::new(158, H as u32 - 18)),
-    );
-
     let small = MonoTextStyle::new(&FONT_4X6, DIM);
     let top_left = TextStyleBuilder::new().baseline(Baseline::Top).build();
     // legend: |Z| in the curve's colour, phase in its colour
@@ -493,13 +452,6 @@ fn plot(s: &mut Strip, points: &[MPoint], fit: Option<&Fit>, scale: Scale) {
 
 fn readout(s: &mut Strip, at: Option<&MPoint>, fit: Option<&Fit>, swept: bool) {
     let x = 164;
-    card(
-        s,
-        Rectangle::new(
-            Point::new(x, 16),
-            Size::new(W as u32 - x as u32 - 2, H as u32 - 18),
-        ),
-    );
 
     // title: what kind of part it is, or what's going on
     let top = TextStyleBuilder::new().baseline(Baseline::Top).build();
@@ -602,10 +554,6 @@ fn readout(s: &mut Strip, at: Option<&MPoint>, fit: Option<&Fit>, swept: bool) {
             buf.clear();
         }
     }
-
-    let _ = Rectangle::new(Point::new(x + 6, 89), Size::new(62, 1))
-        .into_styled(PrimitiveStyle::with_fill(BORDER))
-        .draw(s);
 
     // values at the cursor: label on the left, value right-aligned
     let rows: [(&str, Rgb565); 3] = [("|Z|", CURVE), ("θ", PHASE), ("f", TEXT)];
@@ -794,10 +742,6 @@ pub async fn draw_cal_progress(display: &mut Display, screen: &CalScreen<'_>) {
 fn cal_screen(s: &mut Strip, screen: &CalScreen<'_>) {
     let _ = s.clear(BG);
     top_bar(s, Status::Calibrating);
-    card(
-        s,
-        Rectangle::new(Point::new(2, 16), Size::new(W as u32 - 4, H as u32 - 18)),
-    );
 
     let center = TextStyleBuilder::new()
         .alignment(Alignment::Center)
